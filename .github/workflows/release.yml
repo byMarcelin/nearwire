@@ -1,0 +1,182 @@
+name: Build release downloads
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.id }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Android
+            runner: ubuntu-24.04
+            asset: Nearwire-Android.apk
+          - platform: Windows
+            runner: windows-2022
+            asset: Nearwire-Windows-x64.zip
+          - platform: Linux
+            runner: ubuntu-22.04
+            asset: Nearwire-Linux-x64.tar.gz
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Java
+        if: matrix.platform == 'Android'
+        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@fd55f4c5af5b953cc57a2be44cb082c8f6635e8e # v2.21.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze and test
+        if: matrix.platform == 'Linux'
+        run: |
+          flutter analyze --no-pub
+          flutter test --no-pub
+
+      - name: Build and verify the Android APK
+        if: matrix.platform == 'Android'
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          NEARWIRE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NEARWIRE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NEARWIRE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "${ANDROID_KEYSTORE_BASE64}${NEARWIRE_KEYSTORE_PASSWORD}${NEARWIRE_KEY_ALIAS}${NEARWIRE_KEY_PASSWORD}" ]]; then
+            : "${ANDROID_KEYSTORE_BASE64:?Set ANDROID_KEYSTORE_BASE64}"
+            : "${NEARWIRE_KEYSTORE_PASSWORD:?Set ANDROID_KEYSTORE_PASSWORD}"
+            : "${NEARWIRE_KEY_ALIAS:?Set ANDROID_KEY_ALIAS}"
+            : "${NEARWIRE_KEY_PASSWORD:?Set ANDROID_KEY_PASSWORD}"
+            umask 077
+            NEARWIRE_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/nearwire-signing.XXXXXXXX")"
+            export NEARWIRE_KEYSTORE_PATH
+            trap 'rm -f -- "$NEARWIRE_KEYSTORE_PATH"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$NEARWIRE_KEYSTORE_PATH"
+            unset ANDROID_KEYSTORE_BASE64
+          else
+            echo "::notice::The APK uses the runner's debug signing key. Configure Android signing secrets for upgrade-compatible releases."
+          fi
+          flutter build apk --release --no-pub
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/Nearwire-Android.apk
+          mapfile -t signers < <(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -Vr)
+          "${signers[0]}" verify dist/Nearwire-Android.apk
+
+      - name: Build and package Windows
+        if: matrix.platform == 'Windows'
+        shell: pwsh
+        run: |
+          flutter build windows --release --no-pub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundle = 'build/windows/x64/runner/Release'
+          $required = 'nearwire.exe', 'flutter_windows.dll', 'data/app.so', 'data/flutter_assets/AssetManifest.bin'
+          foreach ($file in $required) {
+            if (!(Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) {
+              throw "Missing Windows runtime file: $file"
+            }
+          }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Compress-Archive -Path "$bundle/*" -DestinationPath dist/Nearwire-Windows-x64.zip
+
+      - name: Build and package Linux
+        if: matrix.platform == 'Linux'
+        run: |
+          flutter build linux --release --no-pub
+          bundle=build/linux/x64/release/bundle
+          test -x "$bundle/nearwire"
+          test -s "$bundle/lib/libflutter_linux_gtk.so"
+          test -s "$bundle/data/flutter_assets/AssetManifest.bin"
+          mkdir -p dist
+          tar -czf dist/Nearwire-Linux-x64.tar.gz -C "$bundle" .
+
+      - name: Stage the verified build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nearwire-${{ matrix.platform }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  attach:
+    name: Attach downloads to the published release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Collect the three builds
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          pattern: nearwire-*
+          merge-multiple: true
+
+      - name: Generate checksums and attach the downloads
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          assets=(Nearwire-Android.apk Nearwire-Linux-x64.tar.gz Nearwire-Windows-x64.zip)
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+
+          release="$(gh api "repos/$GH_REPO/releases/$RELEASE_ID")"
+          if jq -e '.immutable == true' <<< "$release" >/dev/null; then
+            echo "::error::This release locks assets when published. Disable release immutability before publishing a release that uses this workflow."
+            exit 1
+          fi
+
+          missing=()
+          for asset in "${assets[@]}" SHA256SUMS.txt; do
+            digest="$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | (.digest // "unavailable")' <<< "$release")"
+            if [[ -z "$digest" ]]; then
+              missing+=("$asset")
+            elif [[ "$digest" != "sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)" ]]; then
+              echo "::error::Release asset $asset already exists with a different or unavailable checksum."
+              exit 1
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            gh release upload -- "$RELEASE_TAG" "${missing[@]}"
+          fi
