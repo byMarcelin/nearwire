@@ -24,7 +24,10 @@ class NearwireMark extends StatelessWidget {
 }
 
 class NearwireWindowBar extends StatefulWidget {
-  const NearwireWindowBar({super.key});
+  const NearwireWindowBar({super.key, this.pageTitle, this.onBack});
+
+  final String? pageTitle;
+  final VoidCallback? onBack;
 
   @override
   State<NearwireWindowBar> createState() => _NearwireWindowBarState();
@@ -65,21 +68,45 @@ class _NearwireWindowBarState extends State<NearwireWindowBar>
       height: 42,
       child: Row(
         children: [
+          if (widget.onBack case final back?)
+            _Caption(
+              label: 'Back to sharing',
+              icon: Icons.arrow_back_rounded,
+              onPressed: back,
+            ),
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onPanStart: (_) => windowManager.startDragging(),
               onDoubleTap: _toggleMaximize,
-              child: const Padding(
-                padding: EdgeInsets.only(left: 14),
+              child: Padding(
+                padding: EdgeInsets.only(left: widget.onBack == null ? 14 : 3),
                 child: Row(
                   children: [
-                    NearwireMark(size: 23),
-                    SizedBox(width: 9),
-                    Text(
+                    const NearwireMark(size: 23),
+                    const SizedBox(width: 9),
+                    const Text(
                       'Nearwire',
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
+                    if (widget.pageTitle case final title?) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Icon(
+                          Icons.chevron_right_rounded,
+                          size: 15,
+                          color: context.colors.onSurfaceVariant,
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

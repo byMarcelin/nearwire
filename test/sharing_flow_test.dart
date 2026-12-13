@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' show Theme, ThemeMode;
 import 'package:nearwire/app_preferences.dart';
 import 'package:nearwire/private_store.dart';
@@ -9,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nearwire/main.dart';
 import 'package:nearwire/wire.dart';
+import 'package:nearwire/window_bar.dart';
 
 class _LiveSockets extends HttpOverrides {}
 
@@ -122,15 +124,60 @@ void main() {
         Brightness.light,
       );
 
-      await tester.tap(find.text('Sharing'));
-      await tester.pumpAndSettle();
-      expect(find.text('Receive folder'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Receive folder'),
+        110,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Receive folder').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('Back to sharing'));
       await tester.pumpAndSettle();
       expect(find.text('Choose a device'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('Windows puts Settings and Back inside the custom title bar', (
+    tester,
+  ) async {
+    final pc = Wire(
+      name: 'Studio PC',
+      platform: 'Windows',
+      destination: Directory('Downloads/Nearwire'),
+    );
+    addTearDown(pc.dispose);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('window_manager');
+    messenger.setMockMethodCallHandler(channel, (_) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.runAsync(
+      () => pc.start(bindAddress: InternetAddress.loopbackIPv4),
+    );
+    await tester.pumpWidget(NearwireApp(preview: pc, customChrome: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Nearwire settings'));
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(NearwireWindowBar);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(
+      find.descendant(of: bar, matching: find.text('Settings')),
+      findsOneWidget,
+    );
+    final back = find.descendant(
+      of: bar,
+      matching: find.byTooltip('Back to sharing'),
+    );
+    expect(back, findsOneWidget);
+    expect(find.text('Theme').hitTestable(), findsOneWidget);
+    expect(find.text('Receive folder').hitTestable(), findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('Choose a device'), findsOneWidget);
+    expect(find.text('Settings'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('offers Approve to and resolves a duplicate before saving', (
     tester,

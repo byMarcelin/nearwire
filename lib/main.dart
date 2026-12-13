@@ -109,8 +109,6 @@ class _Home extends StatefulWidget {
   State<_Home> createState() => _HomeState();
 }
 
-enum _SettingsPage { appearance, sharing, about }
-
 class _HomeState extends State<_Home> with WidgetsBindingObserver {
   Wire? _wire;
 
@@ -141,7 +139,7 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
   bool _changingSettings = false;
   final _nameField = TextEditingController();
   String? _receiveFolder;
-  _SettingsPage? _settingsPage;
+  bool _showSettings = false;
   TransferProgress? _lastPublished;
   final _publishing = <TransferProgress>{};
   Future<void> _exportTail = Future<void>.value();
@@ -654,6 +652,8 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     });
   }
 
+  void _closeSettings() => setState(() => _showSettings = false);
+
   @override
   Widget build(BuildContext context) {
     final wire = _wire;
@@ -665,11 +665,11 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
         : _visibleTransfer(wire);
 
     return PopScope(
-      canPop: _settingsPage == null && peer == null && _invite == null,
+      canPop: !_showSettings && peer == null && _invite == null,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_settingsPage != null) {
-          setState(() => _settingsPage = null);
+        if (_showSettings) {
+          _closeSettings();
         } else if (_invite != null) {
           unawaited(_toggleQr());
         } else if (peer != null) {
@@ -680,7 +680,11 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
         body: SafeArea(
           child: Column(
             children: [
-              if (widget.customChrome) const NearwireWindowBar(),
+              if (widget.customChrome)
+                NearwireWindowBar(
+                  pageTitle: _showSettings ? 'Settings' : null,
+                  onBack: _showSettings ? _closeSettings : null,
+                ),
               Expanded(
                 child: _configuring
                     ? _focus(_onboarding())
@@ -689,98 +693,98 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
                           constraints: const BoxConstraints(maxWidth: 996),
                           child: Column(
                             children: [
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  18,
-                                  9,
-                                  12,
-                                  8,
-                                ),
-                                child: Row(
-                                  children: [
-                                    if (_settingsPage != null)
-                                      IconButton(
-                                        tooltip: 'Back to sharing',
-                                        onPressed: () => setState(
-                                          () => _settingsPage = null,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.arrow_back_rounded,
-                                        ),
-                                      )
-                                    else if (peer != null)
-                                      IconButton(
-                                        tooltip: 'Choose another device',
-                                        onPressed: _backToDevices,
-                                        icon: const Icon(
-                                          Icons.arrow_back_rounded,
-                                        ),
-                                      )
-                                    else ...[
-                                      if (!widget.customChrome)
-                                        const NearwireMark(),
-                                      const SizedBox(width: 9),
-                                    ],
-                                    Expanded(
-                                      child: Text(
-                                        _settingsPage != null
-                                            ? 'Settings'
-                                            : peer != null
-                                            ? 'Send to ${peer.device.name}'
-                                            : widget.customChrome
-                                            ? 'Share'
-                                            : 'Nearwire',
-                                        style: const TextStyle(
-                                          fontSize: 19,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    if (wire != null &&
-                                        wire.ready &&
-                                        _settingsPage == null) ...[
-                                      if (peer != null)
+                              if (!widget.customChrome || !_showSettings)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    18,
+                                    9,
+                                    12,
+                                    8,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      if (_showSettings)
                                         IconButton(
-                                          tooltip: 'Manage device',
-                                          onPressed: () =>
-                                              _showPeer(wire, peer),
-                                          icon: Icon(
-                                            peer.trusted
-                                                ? Icons.verified_user_outlined
-                                                : Icons.more_horiz_rounded,
+                                          tooltip: 'Back to sharing',
+                                          onPressed: _closeSettings,
+                                          icon: const Icon(
+                                            Icons.arrow_back_rounded,
                                           ),
-                                        ),
-                                      IconButton(
-                                        tooltip: 'Transfers',
-                                        onPressed: () => _activity(wire),
-                                        icon: Badge(
-                                          isLabelVisible:
-                                              wire.queued.isNotEmpty,
-                                          label: Text('${wire.queued.length}'),
-                                          child: const Icon(
-                                            Icons.swap_vert_rounded,
+                                        )
+                                      else if (peer != null)
+                                        IconButton(
+                                          tooltip: 'Choose another device',
+                                          onPressed: _backToDevices,
+                                          icon: const Icon(
+                                            Icons.arrow_back_rounded,
                                           ),
+                                        )
+                                      else ...[
+                                        if (!widget.customChrome)
+                                          const NearwireMark(),
+                                        const SizedBox(width: 9),
+                                      ],
+                                      Expanded(
+                                        child: Text(
+                                          _showSettings
+                                              ? 'Settings'
+                                              : peer != null
+                                              ? 'Send to ${peer.device.name}'
+                                              : widget.customChrome
+                                              ? 'Share'
+                                              : 'Nearwire',
+                                          style: const TextStyle(
+                                            fontSize: 19,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
-                                      IconButton(
-                                        tooltip: 'Nearwire settings',
-                                        onPressed: () {
-                                          _nameField.text = wire.name;
-                                          setState(
-                                            () => _settingsPage =
-                                                _SettingsPage.appearance,
-                                          );
-                                        },
-                                        icon: const Icon(
-                                          Icons.settings_outlined,
+                                      if (wire != null &&
+                                          wire.ready &&
+                                          !_showSettings) ...[
+                                        if (peer != null)
+                                          IconButton(
+                                            tooltip: 'Manage device',
+                                            onPressed: () =>
+                                                _showPeer(wire, peer),
+                                            icon: Icon(
+                                              peer.trusted
+                                                  ? Icons.verified_user_outlined
+                                                  : Icons.more_horiz_rounded,
+                                            ),
+                                          ),
+                                        IconButton(
+                                          tooltip: 'Transfers',
+                                          onPressed: () => _activity(wire),
+                                          icon: Badge(
+                                            isLabelVisible:
+                                                wire.queued.isNotEmpty,
+                                            label: Text(
+                                              '${wire.queued.length}',
+                                            ),
+                                            child: const Icon(
+                                              Icons.swap_vert_rounded,
+                                            ),
+                                          ),
                                         ),
-                                      ),
+                                        IconButton(
+                                          tooltip: 'Nearwire settings',
+                                          onPressed: () {
+                                            _nameField.text = wire.name;
+                                            setState(
+                                              () => _showSettings = true,
+                                            );
+                                          },
+                                          icon: const Icon(
+                                            Icons.settings_outlined,
+                                          ),
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
-                              ),
                               const Divider(height: 1),
                               Expanded(
                                 child: _startupError != null
@@ -810,7 +814,7 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
                                     ? _focus(
                                         _pairing(pairing, wire.outgoingCode),
                                       )
-                                    : _settingsPage != null
+                                    : _showSettings
                                     ? _settings(wire)
                                     : progress != null
                                     ? _focus(
@@ -841,9 +845,7 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
                                     ? _focus(_devices(wire))
                                     : _sendSurface(wire, peer),
                               ),
-                              if (wire != null &&
-                                  wire.ready &&
-                                  _settingsPage == null)
+                              if (wire != null && wire.ready && !_showSettings)
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(
                                     20,
@@ -1497,17 +1499,38 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     ),
   );
 
+  String _receiveLocation([Wire? wire]) =>
+      _receiveFolder ??
+      (Platform.isAndroid
+          ? 'Nearwire inbox'
+          : wire?.destination.path ?? 'Downloads');
+
   Widget _receiveFolderControl([Wire? wire]) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const Text('Receive folder', style: _emphasis),
-      const SizedBox(height: 5),
-      Text(
-        _receiveFolder ?? (Platform.isAndroid ? 'Nearwire inbox' : 'Downloads'),
-        style: _secondary,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
+      if (wire == null) ...[
+        const Text('Receive folder', style: _emphasis),
+        const SizedBox(height: 5),
+      ],
+      if (wire == null)
+        Text(_receiveLocation(), style: _secondary)
+      else
+        Tooltip(
+          message: _receiveLocation(wire),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            decoration: BoxDecoration(
+              color: context.colors.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              _receiveLocation(wire),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
       const SizedBox(height: 6),
       Text(
         Platform.isAndroid
@@ -1586,170 +1609,213 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     ],
   );
 
-  Widget _settings(Wire wire) => LayoutBuilder(
-    builder: (context, size) => Align(
-      alignment: Alignment.topCenter,
+  Widget _settings(Wire wire) => Align(
+    alignment: Alignment.topCenter,
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 22, 22, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
+        constraints: const BoxConstraints(maxWidth: 900),
+        child: LayoutBuilder(
+          builder: (context, size) {
+            final identity = _SettingsGroup(
+              title: 'Device identity',
+              icon: Icons.verified_user_outlined,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final (page, label, icon) in const [
-                    (
-                      _SettingsPage.appearance,
-                      'Appearance',
-                      Icons.palette_outlined,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Key fingerprint', style: _secondary),
+                        const SizedBox(height: 5),
+                        SelectableText(
+                          _formatPin(wire.keyFingerprint),
+                          style: _secondary,
+                        ),
+                      ],
                     ),
-                    (_SettingsPage.sharing, 'Sharing', Icons.devices_outlined),
-                    (_SettingsPage.about, 'About', Icons.info_outline_rounded),
-                  ])
-                    ChoiceChip(
-                      avatar: Icon(icon, size: 17),
-                      showCheckmark: false,
-                      label: Text(label),
-                      selected: _settingsPage == page,
-                      onSelected: (_) => setState(() => _settingsPage = page),
-                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Copy fingerprint',
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: wire.keyFingerprint),
+                      );
+                      if (mounted) _message('Fingerprint copied.');
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                  ),
                 ],
               ),
-              const SizedBox(height: 13),
-              const Divider(height: 1),
-              Expanded(
-                child: SingleChildScrollView(
-                  key: ValueKey(_settingsPage),
-                  padding: const EdgeInsets.symmetric(vertical: 22),
-                  child: switch (_settingsPage!) {
-                    _SettingsPage.appearance => _appearance(),
-                    _SettingsPage.sharing => _sharingSettings(wire),
-                    _SettingsPage.about => _about(wire),
-                  },
-                ),
+            );
+            final device = _SettingsGroup(
+              title: 'This device',
+              icon: Icons.devices_outlined,
+              child: Row(
+                children: [
+                  Expanded(child: _nameInput()),
+                  const SizedBox(width: 10),
+                  FilledButton.tonal(
+                    onPressed: _changingSettings
+                        ? null
+                        : () => _saveDeviceName(wire: wire),
+                    child: const Text('Save name'),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+            final receiving = _SettingsGroup(
+              title: 'Receive folder',
+              icon: Icons.folder_open_outlined,
+              child: _receiveFolderControl(wire),
+            );
+            final appearance = _SettingsGroup(
+              title: 'Theme',
+              icon: Icons.palette_outlined,
+              child: _appearance(),
+            );
+            final background = supportsBackground
+                ? _SettingsGroup(
+                    title: 'Background & startup',
+                    icon: Icons.power_settings_new_rounded,
+                    child: _backgroundSettings(),
+                  )
+                : null;
+            const gap = SizedBox(height: 12);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (size.maxWidth >= 690)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [device, gap, receiving, gap, identity],
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            appearance,
+                            if (background != null) ...[gap, background],
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  appearance,
+                  gap,
+                  device,
+                  gap,
+                  receiving,
+                  if (background != null) ...[gap, background],
+                  gap,
+                  identity,
+                ],
+                const SizedBox(height: 18),
+                Text('Made with love by Marcline', style: _secondary),
+              ],
+            );
+          },
         ),
       ),
     ),
   );
 
-  Widget _appearance() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _appearance() => Row(
     children: [
-      Text('Theme', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 7),
-      Text('Choose how Nearwire looks on this device.', style: _secondary),
-      const SizedBox(height: 16),
-      Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          for (final (mode, name, icon, canvas, ink) in const [
-            (
-              ThemeMode.system,
-              'System',
-              Icons.brightness_auto_outlined,
-              Color(0xff778983),
-              Color(0xfff8faf8),
-            ),
-            (
-              ThemeMode.light,
-              'Light',
-              Icons.light_mode_outlined,
-              Color(0xffedf2ef),
-              Color(0xff31564d),
-            ),
-            (
-              ThemeMode.dark,
-              'Dark',
-              Icons.dark_mode_outlined,
-              Color(0xff202b2c),
-              Color(0xffb1d3c7),
-            ),
-          ])
-            Semantics(
-              selected: widget.preferences.theme == mode,
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.all(8),
-                  foregroundColor: context.colors.onSurface,
-                  side: BorderSide(
-                    color: widget.preferences.theme == mode ? _accent : _line,
-                    width: widget.preferences.theme == mode ? 2 : 1,
-                  ),
-                ),
-                onPressed: _changingSettings
-                    ? null
-                    : () => _changeSetting(() => widget.onThemeChanged(mode)),
-                child: SizedBox(
-                  width: 106,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: double.infinity,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          color: canvas,
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Icon(icon, color: ink, size: 21),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
-                        child: Text(name),
-                      ),
-                    ],
-                  ),
+      for (final (mode, name, icon, canvas, ink) in const [
+        (
+          ThemeMode.system,
+          'System',
+          Icons.brightness_auto_outlined,
+          Color(0xff778983),
+          Color(0xfff8faf8),
+        ),
+        (
+          ThemeMode.light,
+          'Light',
+          Icons.light_mode_outlined,
+          Color(0xffedf2ef),
+          Color(0xff31564d),
+        ),
+        (
+          ThemeMode.dark,
+          'Dark',
+          Icons.dark_mode_outlined,
+          Color(0xff202b2c),
+          Color(0xffb1d3c7),
+        ),
+      ]) ...[
+        if (mode != ThemeMode.system) const SizedBox(width: 8),
+        Expanded(
+          child: Semantics(
+            selected: widget.preferences.theme == mode,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.all(6),
+                foregroundColor: context.colors.onSurface,
+                backgroundColor: widget.preferences.theme == mode
+                    ? context.colors.primaryContainer
+                    : null,
+                side: BorderSide(
+                  color: widget.preferences.theme == mode ? _accent : _line,
                 ),
               ),
+              onPressed: _changingSettings
+                  ? null
+                  : () => _changeSetting(() => widget.onThemeChanged(mode)),
+              child: Column(
+                children: [
+                  Container(
+                    width: double.infinity,
+                    height: 55,
+                    decoration: BoxDecoration(
+                      color: canvas,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Icon(icon, color: ink, size: 22),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
+              ),
             ),
-        ],
-      ),
+          ),
+        ),
+      ],
     ],
   );
 
-  Widget _sharingSettings(Wire wire) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _backgroundSettings() => Column(
     children: [
-      Text('This device', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 14),
-      _nameInput(),
-      const SizedBox(height: 8),
-      TextButton(
-        onPressed: _changingSettings ? null : () => _saveDeviceName(wire: wire),
-        child: const Text('Save name'),
-      ),
-      const Divider(height: 32),
-      _receiveFolderControl(wire),
-      if (supportsBackground) ...[
-        const Divider(height: 32),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Keep running in background'),
-          subtitle: Text(
-            Platform.isWindows
-                ? 'Close Nearwire to the system tray.'
-                : 'Keep receiving while using other apps.',
-            style: _secondary,
-          ),
-          value: _backgroundEnabled,
-          onChanged: _changingSettings
-              ? null
-              : (value) => _changeSetting(() async {
-                  final enabled = await setBackground(value);
-                  if (!mounted) return;
-                  setState(() => _backgroundEnabled = enabled);
-                  _availability();
-                }),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Keep running in background'),
+        subtitle: Text(
+          Platform.isWindows
+              ? 'Close Nearwire to the system tray.'
+              : 'Keep receiving while using other apps.',
+          style: _secondary,
         ),
-      ],
-      if (Platform.isWindows)
+        value: _backgroundEnabled,
+        onChanged: _changingSettings
+            ? null
+            : (value) => _changeSetting(() async {
+                final enabled = await setBackground(value);
+                if (!mounted) return;
+                setState(() => _backgroundEnabled = enabled);
+                _availability();
+              }),
+      ),
+      if (Platform.isWindows) ...[
+        const Divider(height: 10),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Launch at Windows sign-in'),
@@ -1761,30 +1827,7 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
                   if (mounted) setState(() => _launchAtSignIn = enabled);
                 }),
         ),
-    ],
-  );
-
-  Widget _about(Wire wire) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const NearwireMark(size: 38),
-      const SizedBox(height: 12),
-      Text('Nearwire', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 4),
-      Text('Made with love by Marcline', style: _secondary),
-      const Divider(height: 34),
-      const Text('This device’s key fingerprint', style: _emphasis),
-      const SizedBox(height: 8),
-      SelectableText(
-        _formatPin(wire.keyFingerprint),
-        style: _secondary.copyWith(fontFamily: 'monospace'),
-      ),
-      TextButton.icon(
-        onPressed: () =>
-            Clipboard.setData(ClipboardData(text: wire.keyFingerprint)),
-        icon: const Icon(Icons.copy_rounded, size: 17),
-        label: const Text('Copy fingerprint'),
-      ),
+      ],
     ],
   );
 
@@ -1954,6 +1997,41 @@ String _formatPin(String pin) =>
         .allMatches(pin)
         .map((group) => group[0]!.toUpperCase())
         .join(' ');
+
+class _SettingsGroup extends StatelessWidget {
+  const _SettingsGroup({
+    required this.title,
+    required this.icon,
+    required this.child,
+  });
+
+  final String title;
+  final IconData icon;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => _Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(icon, color: context.colors.primary, size: 19),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 13),
+        child,
+      ],
+    ),
+  );
+}
 
 class _Panel extends StatelessWidget {
   const _Panel({required this.child, this.highlighted = false});
