@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nearwire/block_transfer.dart';
 import 'package:nearwire/transfer_files.dart';
 import 'package:nearwire/wire.dart';
 import 'package:path/path.dart' as p;
@@ -12,13 +14,23 @@ void main() {
   late Directory temp;
   late Wire pc;
   late Wire phone;
+  late bool Function(int)? dropAcknowledgement;
+
+  test('block checksum matches the published CRC-32 vector', () {
+    expect(
+      blockChecksum(Uint8List.fromList(utf8.encode('123456789'))),
+      'cbf43926',
+    );
+  });
 
   setUp(() async {
+    dropAcknowledgement = null;
     temp = await Directory.systemTemp.createTemp('nearwire-test-');
     pc = Wire(
       name: 'Test PC',
       platform: 'Windows',
       destination: Directory(p.join(temp.path, 'pc')),
+      dropAcknowledgement: (block) => dropAcknowledgement?.call(block) ?? false,
     );
     phone = Wire(
       name: 'Test phone',
@@ -109,7 +121,9 @@ void main() {
       );
       try {
         broadcaster.send(
-          utf8.encode(jsonEncode({'nearwire': 1, ...phoneDevice.toJson()})),
+          utf8.encode(
+            jsonEncode({'nearwire': wireVersion, ...phoneDevice.toJson()}),
+          ),
           InternetAddress.loopbackIPv4,
           45837,
         );
@@ -176,9 +190,9 @@ void main() {
       final peer = await phone.pair(invite.device, inviteKey: invite.key);
       final entry = FileEntry(
         'video.bin',
-        8 * 1024 * 1024,
+        blockSize * 2,
         read: () async* {
-          yield Uint8List(1024 * 1024);
+          yield Uint8List(blockSize);
           await Future<void>.delayed(const Duration(seconds: 1));
           throw const FileSystemException('Simulated source error');
         },
@@ -188,9 +202,130 @@ void main() {
       expect(phone.sending?.successful, isFalse);
       expect(pc.receiving?.successful, isFalse);
       expect(pc.receiving?.done, isTrue);
-      expect(await pc.destination.list().toList(), isEmpty);
+      if (await pc.destination.exists()) {
+        expect(await pc.destination.list().toList(), isEmpty);
+      }
     },
   );
+
+  test(
+    'acknowledgement loss retransmits one block without duplicating bytes',
+    () async {
+      final seen = <int>[];
+      dropAcknowledgement = (block) {
+        seen.add(block);
+        return block == 1 && seen.where((value) => value == 1).length == 1;
+      };
+      pc.addListener(() => pc.approval?.answer(true));
+      final invite = await pc.openInvite();
+      final peer = await phone.pair(invite.device, inviteKey: invite.key);
+      final bytes = Uint8List.fromList(
+        List.generate(blockSize * 2 + 173, (index) => index % 239),
+      );
+      final file = File(p.join(temp.path, 'archive.rar'));
+      await file.writeAsBytes(bytes);
+      await phone.send(
+        peer,
+        FileBatch(await entriesForLocalPaths([file.path])),
+      );
+      expect(phone.sending?.successful, isTrue, reason: phone.sending?.status);
+      expect(seen, [0, 1, 1, 2]);
+      final received = File(p.join(pc.receiving!.savedTo!, 'archive.rar'));
+      expect(await received.length(), bytes.length);
+      expect(
+        await sha256.bind(received.openRead()).first,
+        sha256.convert(bytes),
+      );
+    },
+  );
+
+  test(
+    'trust survives a new engine and only the approved peer skips prompts',
+    () async {
+      final directory = Directory(p.join(temp.path, 'trusted-identity'));
+      final destination = Directory(p.join(temp.path, 'trusted-received'));
+      Wire create() => Wire(
+        name: 'Trusted PC',
+        platform: 'Windows',
+        destination: destination,
+        privateDirectory: directory,
+      );
+      var receiver = create();
+      await receiver.start(bindAddress: InternetAddress.loopbackIPv4);
+      final invite = await receiver.openInvite();
+      receiver.addListener(() => receiver.approval?.answer(true));
+      final peer = await phone.pair(invite.device, inviteKey: invite.key);
+      await receiver.setTrusted(receiver.peers.single, true);
+      receiver.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      receiver = create();
+      addTearDown(receiver.dispose);
+      await receiver.start(
+        bindAddress: InternetAddress.loopbackIPv4,
+        port: invite.device.port,
+      );
+      expect(receiver.keyFingerprint, invite.device.pin);
+      expect(receiver.peers.single.trusted, isTrue);
+      var prompted = false;
+      receiver.addListener(() {
+        if (receiver.approval != null) {
+          prompted = true;
+          receiver.approval?.answer(false);
+        }
+      });
+      final file = File(p.join(temp.path, 'trust.txt'));
+      await file.writeAsString('trusted transfer');
+      await phone.send(
+        peer,
+        FileBatch(await entriesForLocalPaths([file.path])),
+      );
+      expect(phone.sending?.successful, isTrue, reason: phone.sending?.status);
+      expect(prompted, isFalse);
+      await receiver.setTrusted(receiver.peers.single, false);
+      await phone.send(
+        peer,
+        FileBatch(await entriesForLocalPaths([file.path])),
+      );
+      expect(phone.sending?.successful, isFalse);
+      expect(prompted, isTrue);
+    },
+  );
+
+  test('the sender drains its queue in order', () async {
+    pc.addListener(() => pc.approval?.answer(true));
+    final invite = await pc.openInvite();
+    final peer = await phone.pair(invite.device, inviteKey: invite.key);
+    final gate = Completer<void>();
+    final first = FileBatch([
+      FileEntry(
+        'first.bin',
+        1,
+        read: () async* {
+          await gate.future;
+          yield [1];
+        },
+      ),
+    ]);
+    final second = FileBatch([
+      FileEntry('second.bin', 1, read: () => Stream.value([2])),
+    ]);
+    final outgoing = phone.send(peer, first);
+    await phone.send(peer, second);
+    expect(phone.queued.single.batch, same(second));
+    gate.complete();
+    await outgoing;
+    for (
+      var i = 0;
+      i < 100 &&
+          !(phone.sending?.batch == second && phone.sending?.done == true);
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(phone.queued, isEmpty);
+    expect(phone.sending?.batch, same(second));
+    expect(phone.sending?.successful, isTrue, reason: phone.sending?.status);
+  });
 
   test(
     'blocks traversal, Windows special names, and case-insensitive collisions',

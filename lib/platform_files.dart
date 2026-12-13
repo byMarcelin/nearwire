@@ -8,6 +8,51 @@ import 'package:path_provider/path_provider.dart';
 import 'transfer_files.dart';
 
 const _android = MethodChannel('nearwire/storage');
+const _runtime = MethodChannel('nearwire/runtime');
+
+bool get supportsBackground => Platform.isAndroid || Platform.isWindows;
+
+Future<Directory> privateDirectory() async => Directory(
+  p.join((await getApplicationSupportDirectory()).path, 'Protocol'),
+);
+
+Future<bool> backgroundEnabled() async =>
+    supportsBackground &&
+    (await _runtime.invokeMethod<bool>('background') ?? false);
+
+Future<bool> setBackground(bool enabled) async =>
+    await _runtime.invokeMethod<bool>('setBackground', enabled) ?? false;
+
+Future<bool> startupEnabled() async =>
+    Platform.isWindows &&
+    (await _runtime.invokeMethod<bool>('startup') ?? false);
+
+Future<bool> setStartup(bool enabled) async =>
+    await _runtime.invokeMethod<bool>('setStartup', enabled) ?? false;
+
+Future<void> notifyRequest(String message) async {
+  if (supportsBackground) await _runtime.invokeMethod<void>('notify', message);
+}
+
+void onBackgroundStopped(void Function()? callback) {
+  if (!Platform.isAndroid) return;
+  _runtime.setMethodCallHandler(
+    callback == null
+        ? null
+        : (message) async {
+            if (message.method == 'backgroundStopped') callback();
+          },
+  );
+}
+
+Future<void> updateRuntime({
+  required bool discovery,
+  required bool busy,
+}) async {
+  if (!Platform.isAndroid) return;
+  await _runtime.invokeMethod<void>('discovery', discovery);
+  await _runtime.invokeMethod<void>('busy', busy);
+}
 
 bool get isDesktop => Platform.isWindows || Platform.isLinux;
 
@@ -64,7 +109,12 @@ Future<List<FileEntry>> pickEntries({required bool folder}) async {
         fields['path'] as String,
         fields['size'] as int,
         directory: isDirectory,
-        read: isDirectory ? null : () => _readAndroid(fields['uri'] as String),
+        read: isDirectory
+            ? null
+            : () => _readAndroid(fields['uri'] as String, 0),
+        seek: isDirectory
+            ? null
+            : (offset) => _readAndroid(fields['uri'] as String, offset),
       );
     }).toList();
   }
@@ -77,8 +127,11 @@ Future<List<FileEntry>> pickEntries({required bool folder}) async {
   return entriesForLocalPaths(files.map((file) => file.path));
 }
 
-Stream<List<int>> _readAndroid(String uri) async* {
-  final id = await _android.invokeMethod<int>('openRead', {'uri': uri});
+Stream<List<int>> _readAndroid(String uri, int offset) async* {
+  final id = await _android.invokeMethod<int>('openRead', {
+    'uri': uri,
+    'offset': offset,
+  });
   if (id == null) {
     throw const FileSystemException('Android could not open this file.');
   }

@@ -29,12 +29,19 @@ List<String> pathSegments(String path) {
 }
 
 class FileEntry {
-  const FileEntry(this.path, this.size, {this.directory = false, this.read});
+  const FileEntry(
+    this.path,
+    this.size, {
+    this.directory = false,
+    this.read,
+    this.seek,
+  });
 
   final String path;
   final int size;
   final bool directory;
   final Stream<List<int>> Function()? read;
+  final Stream<List<int>> Function(int offset)? seek;
 
   Map<String, Object> toJson() => {
     'path': path,
@@ -58,6 +65,9 @@ class FileBatch {
       throw const FormatException(
         'Choose between 1 and 10,000 files and folders.',
       );
+    }
+    if (bytes < 0 || bytes > 16 * (1 << 40)) {
+      throw const FormatException('A batch supports up to 16 TiB.');
     }
     final directories = <String, String>{};
     final files = <String>{};
@@ -114,7 +124,14 @@ Future<List<FileEntry>> entriesForLocalPaths(Iterable<String> paths) async {
     switch (await FileSystemEntity.type(path, followLinks: false)) {
       case FileSystemEntityType.file:
         final file = File(path);
-        add(FileEntry(root, await file.length(), read: file.openRead));
+        add(
+          FileEntry(
+            root,
+            await file.length(),
+            read: file.openRead,
+            seek: file.openRead,
+          ),
+        );
       case FileSystemEntityType.directory:
         add(FileEntry(root, 0, directory: true));
         await for (final child in Directory(
@@ -131,6 +148,7 @@ Future<List<FileEntry>> entriesForLocalPaths(Iterable<String> paths) async {
                 '$root/$relative',
                 await child.length(),
                 read: child.openRead,
+                seek: child.openRead,
               ),
             );
           }

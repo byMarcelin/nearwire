@@ -53,7 +53,7 @@ ASN1Sequence _sequence(List<ASN1Object> elements) {
 ASN1ObjectIdentifier _oid(String identifier) =>
     ASN1ObjectIdentifier.fromComponentString(identifier);
 
-/// An ephemeral P-256 TLS identity. Peers trust its SHA-256 pin from the invite
+/// A P-256 TLS identity. Peers trust its SHA-256 pin from the invite
 /// or discovery and never use the platform root store for this connection.
 ({Uint8List certificate, Uint8List privateKey}) createIdentity() {
   final curve = ECDomainParameters('prime256v1');
@@ -85,7 +85,7 @@ ASN1ObjectIdentifier _oid(String identifier) =>
     name,
     _sequence([
       ASN1UtcTime(now.subtract(const Duration(days: 1))),
-      ASN1UtcTime(now.add(const Duration(days: 30))),
+      ASN1UtcTime(now.add(const Duration(days: 7300))),
     ]),
     name,
     _sequence([publicAlgorithm, ASN1BitString(point)]),

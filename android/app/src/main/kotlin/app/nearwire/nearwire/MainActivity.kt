@@ -1,9 +1,13 @@
 package app.nearwire.nearwire
 
+import android.Manifest
 import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
@@ -14,13 +18,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.io.InputStream
-import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
-    private val storage = Executors.newSingleThreadExecutor()
-    private val streams = mutableMapOf<Int, InputStream>()
-    private var nextStreamId = 0
+    private var backgroundPermission: MethodChannel.Result? = null
     private var pendingPicker: Pick? = null
 
     private data class Pick(
@@ -31,6 +31,26 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nearwire/runtime")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "background" -> result.success(ReceiveService.active)
+                    "setBackground" -> setBackground(call.arguments == true, result)
+                    "discovery" -> {
+                        ReceiveService.setDiscovery(call.arguments == true)
+                        result.success(null)
+                    }
+                    "busy" -> {
+                        ReceiveService.setBusy(call.arguments == true)
+                        result.success(null)
+                    }
+                    "notify" -> {
+                        (call.arguments as? String)?.let { ReceiveService.notifyRequest(this, it) }
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nearwire/storage")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -44,7 +64,7 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "pickFiles", "pickFolder", "export" -> openPicker(call, result)
-                    "openRead", "read", "closeRead" -> work(result) { read(call) }
+                    "openRead", "read", "closeRead" -> NativeFileStreams.work(result) { NativeFileStreams.read(applicationContext, call) }
                     else -> result.notImplemented()
                 }
             }
@@ -86,7 +106,7 @@ class MainActivity : FlutterActivity() {
             pick.result.success(null)
             return
         }
-        work(pick.result) {
+        NativeFileStreams.work(pick.result) {
             when (pick.method) {
                 "pickFiles" -> {
                     val clip = data.clipData
@@ -160,25 +180,6 @@ class MainActivity : FlutterActivity() {
         return entries
     }
 
-    private fun read(call: MethodCall): Any? = when (call.method) {
-        "openRead" -> {
-            val uri = Uri.parse(requireNotNull(call.argument<String>("uri")))
-            check(uri.scheme == "content") { "Choose a file from the Android picker." }
-            val input = contentResolver.openInputStream(uri) ?: error("Android could not open this file.")
-            (++nextStreamId).also { streams[it] = input }
-        }
-        "read" -> {
-            val stream = streams[call.argument<Int>("id")] ?: error("This file is closed.")
-            val buffer = ByteArray(512 * 1024)
-            val count = stream.read(buffer)
-            if (count < 0) null else if (count == buffer.size) buffer else buffer.copyOf(count)
-        }
-        else -> {
-            streams.remove(call.argument<Int>("id"))?.close()
-            null
-        }
-    }
-
     private fun export(source: File, tree: Uri) {
         val receivedRoot = File(filesDir, "Received").canonicalFile
         val directory = source.canonicalFile
@@ -212,27 +213,86 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun work(result: MethodChannel.Result, operation: () -> Any?) {
-        storage.execute {
-            try {
-                result.success(operation())
-            } catch (error: Exception) {
-                result.error("storage", error.message ?: "Android could not access the selected files.", null)
-            }
-        }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        NearwireRuntime.attached = true
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        NearwireRuntime.visible = true
+        ReceiveService.clearRequest(this)
+    }
+
+    override fun onPause() {
+        NearwireRuntime.visible = false
+        super.onPause()
     }
 
     override fun onDestroy() {
-        storage.execute {
-            streams.values.forEach { stream -> runCatching { stream.close() } }
-            streams.clear()
-        }
-        storage.shutdown()
+        pendingPicker?.result?.success(null)
+        pendingPicker = null
+        backgroundPermission?.success(false)
+        backgroundPermission = null
         super.onDestroy()
+        NearwireRuntime.attached = false
+        NearwireRuntime.releaseIfIdle()
+    }
+
+    override fun provideFlutterEngine(context: Context): FlutterEngine =
+        NearwireRuntime.engine(context)
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        NearwireRuntime.bindDetached(applicationContext, flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun setBackground(enabled: Boolean, result: MethodChannel.Result) {
+        if (!enabled) {
+            stopService(Intent(this, ReceiveService::class.java))
+            result.success(false)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            if (backgroundPermission != null) {
+                result.error("pending", "Finish the notification permission request.", null)
+                return
+            }
+            backgroundPermission = result
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
+            return
+        }
+        startReceiving(result)
+    }
+
+    private fun startReceiving(result: MethodChannel.Result) {
+        try {
+            val intent = Intent(this, ReceiveService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+            result.success(true)
+        } catch (_: IllegalStateException) {
+            result.error("background", "Open Nearwire before enabling background sharing.", null)
+        } catch (_: SecurityException) {
+            result.error("background", "Android denied background file sharing.", null)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != NOTIFY_REQUEST) return
+        val result = backgroundPermission ?: return
+        backgroundPermission = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startReceiving(result)
+        else result.error("notification", "Allow notifications to keep Nearwire running in the background.", null)
     }
 
     companion object {
         private const val PICK_REQUEST = 774
+        private const val NOTIFY_REQUEST = 775
         private const val MAX_ENTRIES = 10_000
     }
 }

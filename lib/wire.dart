@@ -1,21 +1,25 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data' show BytesBuilder;
+import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
 
+import 'block_transfer.dart';
 import 'identity.dart';
+import 'private_store.dart';
 import 'transfer_files.dart';
 
 const _discoveryPort = 45837;
-const _wireVersion = 1;
+const _listenerPort = 45838;
+const wireVersion = 2;
+const _resumeWindow = Duration(minutes: 4);
 const _idle = Duration(seconds: 15);
 const _approvalTime = Duration(seconds: 45);
 const _connectTime = Duration(seconds: 3);
-const _bufferSize = 512 * 1024;
 const _secretPattern = r'^[A-Za-z0-9_-]{32}$';
+const _checksumPattern = r'^[a-f0-9]{8}$';
 const _pinPattern = r'^[a-f0-9]{64}$';
 
 bool _matches(Object? value, String pattern) =>
@@ -90,7 +94,7 @@ class Invite {
 
   String encode() =>
       'nearwire:'
-      '${base64UrlEncode(utf8.encode(jsonEncode({'v': _wireVersion, ...device.toJson(), 'ip': device.addresses, 'key': key})))}';
+      '${base64UrlEncode(utf8.encode(jsonEncode({'v': wireVersion, ...device.toJson(), 'ip': device.addresses, 'key': key})))}';
 
   static Invite parse(String raw) {
     final text = raw.trim();
@@ -99,7 +103,7 @@ class Invite {
     }
     final data = _decode(base64Url.decode(text.substring(9)));
     final addresses = data['ip'];
-    if (data['v'] != _wireVersion ||
+    if (data['v'] != wireVersion ||
         !_matches(data['key'], _secretPattern) ||
         addresses is! List ||
         !addresses.every((ip) => ip is String)) {
@@ -113,11 +117,42 @@ class Invite {
 }
 
 class Peer {
-  const Peer(this.device, this._incomingKey, this._outgoingKey);
+  Peer(
+    this.device,
+    this._incomingKey,
+    this._outgoingKey, [
+    this._trusted = false,
+  ]);
 
-  final Device device;
+  Device device;
   final String _incomingKey;
   final String _outgoingKey;
+  bool _trusted;
+  bool get trusted => _trusted;
+
+  Map<String, Object> toJson() => {
+    ...device.toJson(),
+    'addresses': device.addresses,
+    'incoming': _incomingKey,
+    'outgoing': _outgoingKey,
+    'trusted': _trusted,
+  };
+
+  static Peer fromJson(Map<String, dynamic> data) {
+    final addresses = data['addresses'];
+    if (addresses is! List ||
+        !addresses.every((item) => item is String) ||
+        !_matches(data['incoming'], _secretPattern) ||
+        !_matches(data['outgoing'], _secretPattern)) {
+      throw const FormatException('Invalid saved device.');
+    }
+    return Peer(
+      Device.fromJson(data, addresses.cast<String>()),
+      data['incoming'] as String,
+      data['outgoing'] as String,
+      data['trusted'] == true,
+    );
+  }
 }
 
 class Approval {
@@ -151,6 +186,7 @@ class TransferProgress {
   String? savedTo;
   bool done = false;
   bool successful = false;
+  bool retryable = false;
   VoidCallback? _abort;
 
   bool get cancelled => _cancelled;
@@ -181,8 +217,9 @@ class TransferProgress {
 }
 
 class WireError implements Exception {
-  const WireError(this.message);
+  const WireError(this.message, {this.httpStatus});
   final String message;
+  final int? httpStatus;
   @override
   String toString() => message;
 }
@@ -193,11 +230,25 @@ class _Rejected implements Exception {
   final String message;
 }
 
-class _Ticket {
-  _Ticket(this.peer, this.batch);
+class _Incoming {
+  _Incoming(this.id, this.peer, this.progress, this.writer, this.manifest);
+  final String id;
+  final Peer peer;
+  final TransferProgress progress;
+  final StagedBatch writer;
+  final String manifest;
+  int next = 0;
+  String? lastDigest;
+  bool writing = false;
+  Timer? expiry;
+}
+
+class QueuedTransfer {
+  QueuedTransfer(this.peer, this.batch);
+
   final Peer peer;
   final FileBatch batch;
-  Timer? expiry;
+  final String id = secret();
 }
 
 class _PairChallenge {
@@ -214,14 +265,30 @@ class _PairChallenge {
 }
 
 class Wire extends ChangeNotifier {
-  Wire({required this.name, required this.platform, required this.destination});
+  Wire({
+    required this.name,
+    required this.platform,
+    required this.destination,
+    Directory? privateDirectory,
+    this.dropAcknowledgement,
+  }) : _store = privateDirectory == null
+           ? null
+           : PrivateStore(privateDirectory);
+
+  @visibleForTesting
+  final bool Function(int block)? dropAcknowledgement;
+
+  final PrivateStore? _store;
 
   final String name;
   final String platform;
   Directory destination;
   final Map<String, Peer> _peers = {};
   final Map<String, ({Device device, DateTime seen})> _nearby = {};
-  final Map<String, _Ticket> _tickets = {};
+  _Incoming? _incoming;
+  final Map<String, ({Peer peer, DateTime until})> _completed = {};
+  final Queue<QueuedTransfer> _queue = Queue();
+  QueuedTransfer? _retry;
   HttpServer? _server;
   late String _pin;
   RawDatagramSocket? _discovery;
@@ -229,6 +296,7 @@ class Wire extends ChangeNotifier {
   Invite? _invite;
   _PairChallenge? _challenge;
   bool _disposed = false;
+  bool available = true;
 
   Approval? approval;
   TransferProgress? sending;
@@ -241,6 +309,9 @@ class Wire extends ChangeNotifier {
     for (final item in _nearby.values)
       if (!_peers.containsKey(item.device.pin)) item.device,
   ];
+  List<QueuedTransfer> get queued => List.unmodifiable(_queue);
+  String get keyFingerprint => _pin;
+
   bool get discoverable => _discovery != null;
   bool get ready => _server != null;
   bool get busy => sending?.done == false || receiving?.done == false;
@@ -249,14 +320,41 @@ class Wire extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> start({InternetAddress? bindAddress}) async {
-    final identity = await compute((_) => createIdentity(), null);
+  Future<void> start({InternetAddress? bindAddress, int? port}) async {
+    final saved = await _store?.read('identity.json');
+    final identity = saved == null
+        ? await compute((_) => createIdentity(), null)
+        : (
+            certificate: base64Decode(saved['certificate'] as String),
+            privateKey: base64Decode(saved['privateKey'] as String),
+          );
+    if (saved == null) {
+      await _store?.write('identity.json', {
+        'certificate': base64Encode(identity.certificate),
+        'privateKey': base64Encode(identity.privateKey),
+      });
+    }
     _pin = fingerprint(identity.certificate);
-    final server = await HttpServer.bindSecure(
-      bindAddress ?? InternetAddress.anyIPv4,
-      0,
-      serverContext(identity.certificate, identity.privateKey),
-    );
+    final peers = await _store?.read('devices.json');
+    if (peers?['peers'] case final List savedPeers) {
+      for (final record in savedPeers.whereType<Map<String, dynamic>>()) {
+        final peer = Peer.fromJson(record);
+        _peers[peer.device.pin] = peer;
+      }
+    }
+    final context = serverContext(identity.certificate, identity.privateKey);
+    final address = bindAddress ?? InternetAddress.anyIPv4;
+    HttpServer server;
+    try {
+      server = await HttpServer.bindSecure(
+        address,
+        port ?? (bindAddress == null ? _listenerPort : 0),
+        context,
+      );
+    } on SocketException {
+      if (bindAddress != null || port != null) rethrow;
+      server = await HttpServer.bindSecure(address, 0, context);
+    }
     if (_disposed) {
       await server.close(force: true);
       return;
@@ -267,7 +365,37 @@ class Wire extends ChangeNotifier {
       (request) => unawaited(_handle(request)),
       onError: (Object _) {},
     );
+    if (peers?['discoverable'] == true) {
+      try {
+        await setDiscovery(true);
+      } on SocketException {
+        // QR pairing stays available when UDP discovery cannot start.
+      }
+    }
     _changed();
+  }
+
+  Future<void> _savePeers() async {
+    await _store?.write('devices.json', {
+      'peers': _peers.values.map((peer) => peer.toJson()).toList(),
+      'discoverable': discoverable,
+    });
+  }
+
+  Future<void> setTrusted(Peer peer, bool enabled) async {
+    if (!identical(_peers[peer.device.pin], peer)) {
+      throw const WireError('Pair the device again.');
+    }
+    final previous = peer._trusted;
+    peer._trusted = enabled;
+    try {
+      await _savePeers();
+    } catch (_) {
+      peer._trusted = previous;
+      rethrow;
+    } finally {
+      _changed();
+    }
   }
 
   Map<String, Object> get _info => {
@@ -310,6 +438,7 @@ class Wire extends ChangeNotifier {
       _discovery = null;
       _challenge = null;
       _nearby.clear();
+      await _savePeers();
       _changed();
       return;
     }
@@ -340,6 +469,7 @@ class Wire extends ChangeNotifier {
     );
     _broadcast();
     _beacons = Timer.periodic(const Duration(seconds: 2), (_) => _broadcast());
+    await _savePeers();
     _changed();
   }
 
@@ -347,7 +477,7 @@ class Wire extends ChangeNotifier {
     if (packet.data.length > 1000) return;
     try {
       final map = _decode(packet.data);
-      if (map['nearwire'] != _wireVersion || map['pin'] == _pin) return;
+      if (map['nearwire'] != wireVersion || map['pin'] == _pin) return;
       final device = Device.fromJson(map, [packet.address.address]);
       final old = _nearby[device.pin]?.device;
       if (old == null && _nearby.length >= 64) return;
@@ -363,8 +493,9 @@ class Wire extends ChangeNotifier {
   }
 
   void _broadcast() {
+    if (!available) return;
     final payload = utf8.encode(
-      jsonEncode({'nearwire': _wireVersion, ..._info}),
+      jsonEncode({'nearwire': wireVersion, ..._info}),
     );
     try {
       _discovery?.send(
@@ -401,11 +532,11 @@ class Wire extends ChangeNotifier {
       final (request, address) = await _connect(client, device, '/pair');
       final response = await _postJson(request, {
         ..._info,
-        'v': _wireVersion,
+        'v': wireVersion,
         'returnKey': inboundKey,
         'invite': inviteKey,
       });
-      return _registerPeer(device.at(address), inboundKey, response);
+      return await _registerPeer(device.at(address), inboundKey, response);
     } on SocketException {
       throw const WireError(
         'Could not reach that device. Check the Wi-Fi and firewall.',
@@ -437,7 +568,7 @@ class Wire extends ChangeNotifier {
     final (start, address) = await _connect(client, device, '/pair/start');
     final challenge = await _postJson(start, {
       ..._info,
-      'v': _wireVersion,
+      'v': wireVersion,
       'returnKey': inboundKey,
       'commitment': fingerprint(utf8.encode(nonce)),
     });
@@ -458,16 +589,18 @@ class Wire extends ChangeNotifier {
     return _registerPeer(remote, inboundKey, response);
   }
 
-  Peer _registerPeer(
+  Future<Peer> _registerPeer(
     Device device,
     String inboundKey,
     Map<String, dynamic> response,
-  ) {
+  ) async {
     final key = response['key'];
     if (!_matches(key, _secretPattern)) {
       throw const WireError('Invalid pairing reply.');
     }
-    return _peers[device.pin] = Peer(device, inboundKey, key as String);
+    final peer = _peers[device.pin] = Peer(device, inboundKey, key as String);
+    await _savePeers();
+    return peer;
   }
 
   void disconnect(Peer peer) {
@@ -477,6 +610,8 @@ class Wire extends ChangeNotifier {
 
   void _forget(Peer peer) {
     _peers.remove(peer.device.pin);
+    _queue.removeWhere((job) => identical(job.peer, peer));
+    unawaited(_savePeers().catchError((Object _) {}));
     if (approval?.device.pin == peer.device.pin) approval?.answer(false);
     if (sending?.device.pin == peer.device.pin) sending?.cancel();
     if (receiving?.device.pin == peer.device.pin) receiving?.cancel();
@@ -500,97 +635,181 @@ class Wire extends ChangeNotifier {
   }
 
   Future<void> send(Peer peer, FileBatch batch) async {
-    if (sending?.done == false) {
-      throw const WireError('A transfer is already sending.');
-    }
     if (!identical(_peers[peer.device.pin], peer)) {
       throw const WireError('Pair the device again.');
     }
-    final state = sending = TransferProgress(peer.device, batch);
-    final client = _client(peer.device);
-    state._abort = () => client.close(force: true);
-    Timer? watchdog;
-    var stalled = false;
+    final job = QueuedTransfer(peer, batch);
+    if (sending?.done == false || _queue.isNotEmpty) {
+      if (_queue.length >= 12) throw const WireError('The send queue is full.');
+      _queue.add(job);
+      _changed();
+      return;
+    }
+    await _sendJob(job);
+  }
+
+  void removeQueued(QueuedTransfer job) {
+    _queue.remove(job);
     _changed();
+  }
+
+  Future<void> resumeQueue() async {
+    if (_queue.isEmpty || sending?.done == false || _disposed) return;
+    final job = _queue.removeFirst();
+    await _sendJob(job);
+  }
+
+  Future<void> retrySending() async {
+    final job = _retry;
+    if (job == null || sending?.done == false || _disposed) return;
+    await _sendJob(job);
+  }
+
+  Future<void> _sendJob(QueuedTransfer job) async {
+    final peer = job.peer;
+    if (!identical(_peers[peer.device.pin], peer)) return;
+    final batch = job.batch;
+    final state = sending = TransferProgress(peer.device, batch);
+    _retry = null;
+    HttpClient? client;
+    state._abort = () => client?.close(force: true);
+    _changed();
+    var offered = false;
+
+    Future<Map<String, dynamic>> request(
+      String path,
+      List<int> body, {
+      String? digest,
+      bool offer = false,
+    }) async {
+      for (var attempt = 0; ; attempt++) {
+        state.checkCancelled();
+        try {
+          final endpoint = _nearby[peer.device.pin]?.device ?? peer.device;
+          final activeClient = client ??= _client(endpoint);
+          final (outgoing, _) = await _connect(activeClient, endpoint, path);
+          _authorize(outgoing, peer);
+          outgoing.contentLength = body.length;
+          outgoing.headers.contentType = digest == null
+              ? ContentType.json
+              : ContentType.binary;
+          if (digest != null) {
+            outgoing.headers.set('x-nearwire-checksum', digest);
+          }
+          if (body.isNotEmpty) {
+            await outgoing.addStream(Stream.value(body)).timeout(blockIdle);
+          }
+          final response = await outgoing.close().timeout(
+            offer ? _approvalTime + const Duration(seconds: 8) : blockIdle,
+          );
+          return await _checkResponse(response);
+        } catch (error) {
+          if (state.cancelled || attempt >= 4 || !_retryable(error)) rethrow;
+          client?.close(force: true);
+          client = null;
+          state.status = digest == null
+              ? 'Reconnecting…'
+              : 'Retrying the current block…';
+          _changed();
+          await Future<void>.delayed(Duration(milliseconds: 350 << attempt));
+        }
+      }
+    }
+
     try {
-      final (offer, _) = await _connect(client, peer.device, '/offer');
-      _authorize(offer, peer);
       final manifest = utf8.encode(
-        jsonEncode({'entries': batch.entries.map((e) => e.toJson()).toList()}),
+        jsonEncode({
+          'id': job.id,
+          'entries': batch.entries.map((entry) => entry.toJson()).toList(),
+        }),
       );
       if (manifest.length > maxManifestBytes) {
         throw const WireError('This folder has too many long paths.');
       }
-      final approved = await _postBytes(offer, manifest);
-      state.checkCancelled();
-      final ticket = approved['ticket'];
-      if (!_matches(ticket, _secretPattern)) {
-        throw const WireError('Invalid transfer reply.');
-      }
-      final (upload, _) = await _connect(
-        client,
-        peer.device,
-        '/upload/$ticket',
-      );
-      _authorize(upload, peer);
-      upload.contentLength = batch.bytes;
-      upload.headers.contentType = ContentType.binary;
-      state._clock.reset();
-      state.status = 'Sending…';
-      _changed();
-
-      watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (state._clock.elapsedMilliseconds - state._lastSample >=
-            _idle.inMilliseconds) {
-          stalled = true;
-          client.close(force: true);
+      final offer = await request('/offer', manifest, offer: true);
+      offered = true;
+      final first = offer['next'];
+      final totalBlocks = (batch.bytes + blockSize - 1) ~/ blockSize;
+      if (offer['saved'] == true) {
+        state.bytes = batch.bytes;
+      } else {
+        if (first is! int || first < 0 || first > totalBlocks) {
+          throw const WireError(
+            'Invalid resume position from the other device.',
+          );
         }
-      });
-      await upload.addStream(_uploadBytes(state));
-      watchdog.cancel();
-
-      state.checkCancelled();
-      state.status = 'Waiting for the other device to save…';
-      _changed();
-      final response = await upload.close().timeout(_idle);
-      await _checkResponse(response);
+        var index = first;
+        state.bytes = index < totalBlocks ? index * blockSize : batch.bytes;
+        state._lastBytes = state.bytes;
+        state._clock.reset();
+        state.status = index == 0 ? 'Sending…' : 'Resuming…';
+        _changed();
+        if (index < totalBlocks) {
+          await for (final block in readBlocks(batch, index)) {
+            state.checkCancelled();
+            final digest = blockChecksum(block);
+            final reply = await request(
+              '/transfer/${job.id}/$index',
+              block,
+              digest: digest,
+            );
+            if (reply['next'] != index + 1) {
+              throw const WireError(
+                'The other device returned an invalid block acknowledgement.',
+              );
+            }
+            index++;
+            state._advance(block.length);
+            state.status = 'Sending…';
+            _changed();
+          }
+        }
+        if (index != totalBlocks) {
+          throw const WireError('A source file changed. Select it again.');
+        }
+        state.status = 'Saving on the other device…';
+        _changed();
+        final result = await request('/transfer/${job.id}/finish', const []);
+        if (result['saved'] != true) {
+          throw const WireError('The other device did not confirm the save.');
+        }
+      }
       state.successful = true;
       state.status = 'Sent';
     } catch (error) {
-      state.status = _transferError(
-        stalled ? TimeoutException('Upload stalled') : error,
-        state,
-      );
+      state.retryable = !state.cancelled && _retryable(error);
+      if (state.retryable) _retry = job;
+      state.status = state.retryable
+          ? 'Connection interrupted. Retry to resume.'
+          : _transferError(error, state);
+      if (offered && !state.retryable) unawaited(_notifyCancel(job));
     } finally {
-      watchdog?.cancel();
-      client.close(force: true);
+      client?.close(force: true);
       state.done = true;
       state._abort = null;
       _changed();
+      if (state.successful) unawaited(Future<void>(resumeQueue));
     }
   }
 
-  Stream<List<int>> _uploadBytes(TransferProgress state) async* {
-    for (final entry in state.batch.entries) {
-      state.checkCancelled();
-      if (entry.directory) continue;
-      var remaining = entry.size;
-      await for (final bytes in entry.read!().timeout(_idle)) {
-        state.checkCancelled();
-        remaining -= bytes.length;
-        if (remaining < 0) {
-          throw const WireError(
-            'A file grew during the transfer. Select it again.',
-          );
-        }
-        if (state._advance(bytes.length)) _changed();
-        yield bytes;
-      }
-      if (remaining != 0) {
-        throw const WireError(
-          'A file changed during the transfer. Select it again.',
-        );
-      }
+  Future<void> _notifyCancel(QueuedTransfer job) async {
+    final device = _nearby[job.peer.device.pin]?.device ?? job.peer.device;
+    final client = _client(device);
+    try {
+      final (request, _) = await _connect(
+        client,
+        device,
+        '/transfer/${job.id}/cancel',
+      );
+      _authorize(request, job.peer);
+      request.contentLength = 0;
+      await (await request.close().timeout(_connectTime))
+          .drain<void>()
+          .timeout(_connectTime);
+    } catch (_) {
+      // An unreachable receiver cleans up the partial batch after the resume window.
+    } finally {
+      client.close(force: true);
     }
   }
 
@@ -618,9 +837,32 @@ class Wire extends ChangeNotifier {
         await _reply(response, {'disconnected': true});
       } else if (path == '/offer') {
         await _reply(response, await _acceptOffer(request, peer));
-      } else if (path.startsWith('/upload/')) {
-        await _receive(request, peer, path.substring(8));
-        await _reply(response, {'saved': true});
+      } else if (request.uri.pathSegments case [
+        'transfer',
+        final id,
+        final action,
+      ]) {
+        if (!_matches(id, _secretPattern)) {
+          throw const _Rejected(404, 'Unknown transfer.');
+        }
+        if (action == 'finish') {
+          await _reply(response, await _finishTransfer(peer, id));
+        } else if (action == 'cancel') {
+          await _cancelTransfer(peer, id);
+          await _reply(response, {'cancelled': true});
+        } else {
+          final block = int.tryParse(action);
+          if (block == null || block < 0) {
+            throw const _Rejected(404, 'Unknown transfer block.');
+          }
+          final next = await _acceptBlock(request, peer, id, block);
+          if (dropAcknowledgement?.call(block) == true) {
+            final socket = await response.detachSocket(writeHeaders: false);
+            socket.destroy();
+            return;
+          }
+          await _reply(response, {'next': next});
+        }
       } else {
         throw const _Rejected(404, 'Unknown request.');
       }
@@ -640,7 +882,7 @@ class Wire extends ChangeNotifier {
   }
 
   Device _pairDevice(Map<String, dynamic> map, String address) {
-    if (map['v'] != _wireVersion ||
+    if (map['v'] != wireVersion ||
         !_matches(map['returnKey'], _secretPattern)) {
       throw const _Rejected(400, 'Invalid pairing request.');
     }
@@ -676,6 +918,10 @@ class Wire extends ChangeNotifier {
   }
 
   void _ensurePairAvailable() {
+    if (!available) {
+      throw const _Rejected(403, 'Open Nearwire on the other device.');
+    }
+
     if (approval != null || pairingWith != null) {
       throw const _Rejected(409, 'The device is busy.');
     }
@@ -748,6 +994,7 @@ class Wire extends ChangeNotifier {
     await _approve(prompt);
     final localKey = secret();
     _peers[prompt.device.pin] = Peer(prompt.device, localKey, returnKey);
+    await _savePeers();
     _changed();
     return {'key': localKey};
   }
@@ -779,11 +1026,31 @@ class Wire extends ChangeNotifier {
         !sameSecret('Bearer ${peer._incomingKey}', authorization)) {
       throw const _Rejected(401, 'This device needs to pair again.');
     }
+    final connection = request.connectionInfo;
+    final port = int.tryParse(
+      request.headers.value('x-nearwire-listener') ?? '',
+    );
+    if (connection != null && port != null && port > 0 && port <= 65535) {
+      final address = connection.remoteAddress.address;
+      final device = peer.device;
+      if (device.port != port || device.addresses.first != address) {
+        peer.device = Device(
+          device.name,
+          device.platform,
+          [address],
+          port,
+          device.pin,
+        );
+        unawaited(_savePeers().catchError((Object _) {}));
+        _changed();
+      }
+    }
     return peer;
   }
 
   void _authorize(HttpClientRequest request, Peer peer) {
     request.headers.set('x-nearwire-peer', _pin);
+    request.headers.set('x-nearwire-listener', _server!.port);
     request.headers.set(
       HttpHeaders.authorizationHeader,
       'Bearer ${peer._outgoingKey}',
@@ -794,132 +1061,213 @@ class Wire extends ChangeNotifier {
     HttpRequest request,
     Peer peer,
   ) async {
-    if (receiving?.done == false || _tickets.isNotEmpty) {
-      throw const _Rejected(409, 'The device is already receiving a transfer.');
-    }
     final parsed = await _readJson(request, maxManifestBytes);
+    final id = parsed['id'];
     final entries = parsed['entries'];
-    if (entries is! List || entries.isEmpty || entries.length > maxEntries) {
+    if (id is! String ||
+        !_matches(id, _secretPattern) ||
+        entries is! List ||
+        entries.isEmpty ||
+        entries.length > maxEntries) {
       throw const FormatException('Invalid transfer manifest.');
     }
-    final batch = FileBatch(entries.map(FileEntry.fromJson));
-    if (receiving?.done == false || _tickets.isNotEmpty) {
-      throw const _Rejected(409, 'The device is already receiving a transfer.');
-    }
-    await _approve(Approval(peer.device, batch: batch));
-    final id = secret();
-    final ticket = _tickets[id] = _Ticket(peer, batch);
-    ticket.expiry = Timer(
-      const Duration(seconds: 15),
-      () => _tickets.remove(id),
+    _completed.removeWhere(
+      (_, receipt) => receipt.until.isBefore(DateTime.now()),
     );
-    return {'ticket': id};
+    if (identical(_completed[id]?.peer, peer)) return {'saved': true};
+    final manifest = fingerprint(utf8.encode(jsonEncode(entries)));
+    final previous = _incoming;
+    if (previous != null) {
+      if (previous.id != id ||
+          !identical(previous.peer, peer) ||
+          previous.manifest != manifest) {
+        throw const _Rejected(
+          409,
+          'The other device is already receiving a transfer.',
+        );
+      }
+      if (previous.writing) {
+        throw const _Rejected(425, 'The last block is being saved.');
+      }
+      _renew(previous);
+      return {'next': previous.next};
+    }
+
+    if (!available) {
+      throw const _Rejected(403, 'Open Nearwire on the other device.');
+    }
+    final batch = FileBatch(entries.map(FileEntry.fromJson));
+    if (!peer.trusted) await _approve(Approval(peer.device, batch: batch));
+    if (!identical(_peers[peer.device.pin], peer)) {
+      throw const _Rejected(401, 'This device needs to pair again.');
+    }
+    if (_incoming != null) {
+      throw const _Rejected(
+        409,
+        'The other device is already receiving a transfer.',
+      );
+    }
+    final state = receiving = TransferProgress(peer.device, batch)
+      ..status = 'Receiving…';
+    final incoming = _incoming = _Incoming(
+      id,
+      peer,
+      state,
+      StagedBatch(destination, batch),
+      manifest,
+    );
+    state._abort = () => unawaited(_discard(incoming, 'Transfer cancelled.'));
+    _renew(incoming);
+    _changed();
+    return {'next': 0};
   }
 
-  Future<void> _receive(HttpRequest request, Peer peer, String id) async {
-    final ticket = _tickets[id];
-    if (ticket == null || !identical(ticket.peer, peer)) {
-      throw const _Rejected(403, 'This transfer approval expired.');
-    }
-    if (request.contentLength != ticket.batch.bytes) {
-      throw const _Rejected(400, 'The transfer size changed.');
-    }
-    _tickets.remove(id);
-    ticket.expiry?.cancel();
-    final state = receiving = TransferProgress(peer.device, ticket.batch)
-      ..status = 'Receiving…';
-    _changed();
-    final target = destination;
-    Directory? staging;
-    final input = StreamIterator(request.timeout(_idle));
-    state._abort = () => unawaited(input.cancel());
-    final buffer = Uint8List(_bufferSize);
-    List<int> chunk = const [];
-    var offset = 0;
-    try {
-      await target.create(recursive: true);
-      staging = await target.createTemp('.nearwire-part-');
-      for (final entry in ticket.batch.entries) {
-        state.checkCancelled();
-        final path = p.joinAll([staging.path, ...pathSegments(entry.path)]);
-        if (entry.directory) {
-          await Directory(path).create(recursive: true);
-          continue;
-        }
-        final file = File(path);
-        await file.parent.create(recursive: true);
-        final output = await file.open(mode: FileMode.write);
-        try {
-          var remaining = entry.size;
-          var buffered = 0;
-          while (remaining > 0) {
-            state.checkCancelled();
-            if (offset == chunk.length) {
-              final more = await input.moveNext();
-              state.checkCancelled();
-              if (!more) {
-                throw const WireError(
-                  'The connection closed before all bytes arrived.',
-                );
-              }
-              chunk = input.current;
-              offset = 0;
-            }
-            final available = chunk.length - offset < buffer.length - buffered
-                ? chunk.length - offset
-                : buffer.length - buffered;
-            final count = remaining < available ? remaining : available;
-            if (count == 0) continue;
-            buffer.setRange(buffered, buffered + count, chunk, offset);
-            buffered += count;
-            offset += count;
-            remaining -= count;
-            if (buffered == buffer.length || remaining == 0) {
-              await output.writeFrom(buffer, 0, buffered);
-              buffered = 0;
-            }
-            if (state._advance(count)) _changed();
-          }
-        } finally {
-          await output.close();
-        }
-      }
-      state.checkCancelled();
-      if (offset != chunk.length || await input.moveNext()) {
-        throw const WireError('The sender sent more bytes than expected.');
-      }
-      state.checkCancelled();
-      final timestamp = DateTime.now()
-          .toLocal()
-          .toIso8601String()
-          .substring(0, 19)
-          .replaceAll(':', '-');
-      final finalPath = p.join(
-        target.path,
-        'Nearwire ${timestamp.replaceFirst('T', ' ')} ${secret().substring(0, 6)}',
+  _Incoming _active(Peer peer, String id) {
+    final incoming = _incoming;
+    if (incoming == null ||
+        incoming.id != id ||
+        !identical(incoming.peer, peer) ||
+        incoming.progress.cancelled) {
+      throw const _Rejected(
+        410,
+        'This transfer expired. Send the selection again.',
       );
-      state.savedTo = (await staging.rename(finalPath)).path;
-      staging = null;
-      state.status = 'Received';
-      state.successful = true;
-    } catch (error) {
-      final message = _transferError(error, state);
-      state.status = message;
-      throw WireError(message);
-    } finally {
-      try {
-        await input.cancel().timeout(const Duration(seconds: 1));
-      } catch (_) {
-        // The request stream may already be closed.
+    }
+    if (incoming.writing) {
+      throw const _Rejected(425, 'The last block is being saved.');
+    }
+    return incoming;
+  }
+
+  void _renew(_Incoming incoming) {
+    incoming.expiry?.cancel();
+    incoming.expiry = Timer(_resumeWindow, () {
+      if (incoming.writing) {
+        _renew(incoming);
+      } else {
+        unawaited(
+          _discard(incoming, 'Transfer expired before it could resume.'),
+        );
       }
-      if (staging != null) {
-        try {
-          await staging.delete(recursive: true);
-        } on FileSystemException {
-          state.status =
-              '${state.status} A partial folder could not be cleaned up.';
+    });
+  }
+
+  Future<int> _acceptBlock(
+    HttpRequest request,
+    Peer peer,
+    String id,
+    int index,
+  ) async {
+    final incoming = _active(peer, id);
+    final state = incoming.progress;
+    final length = blockLength(state.batch.bytes, index);
+    final digest = request.headers.value('x-nearwire-checksum');
+    if (length == 0 ||
+        request.contentLength != length ||
+        !_matches(digest, _checksumPattern) ||
+        index > incoming.next ||
+        index < incoming.next - 1) {
+      throw const _Rejected(400, 'Invalid transfer block.');
+    }
+    incoming.writing = true;
+    _renew(incoming);
+    try {
+      final bytes = await _readBytes(request, length, timeout: blockIdle);
+      state.checkCancelled();
+      if (bytes.length != length ||
+          !sameSecret(blockChecksum(bytes), digest!)) {
+        throw const _Rejected(
+          422,
+          'The block did not pass verification. Retry it.',
+        );
+      }
+      state.checkCancelled();
+      if (index < incoming.next) {
+        if (!sameSecret(incoming.lastDigest!, digest)) {
+          throw const _Rejected(400, 'A confirmed block changed.');
         }
+        return incoming.next;
       }
+
+      try {
+        await incoming.writer.append(bytes);
+      } on FileSystemException {
+        incoming.writing = false;
+        await _discard(
+          incoming,
+          'Could not save the transfer. Check available storage.',
+        );
+        throw const _Rejected(
+          507,
+          'The receiving device could not save the block. Check its storage.',
+        );
+      }
+      state.checkCancelled();
+      incoming.lastDigest = digest;
+      incoming.next++;
+      state._advance(length);
+      _changed();
+      return incoming.next;
+    } finally {
+      incoming.writing = false;
+      if (state.cancelled) await _discard(incoming, 'Transfer cancelled.');
+    }
+  }
+
+  Future<Map<String, Object>> _finishTransfer(Peer peer, String id) async {
+    if (identical(_completed[id]?.peer, peer)) return {'saved': true};
+    final incoming = _active(peer, id);
+    final state = incoming.progress;
+    if (state.bytes != state.batch.bytes) {
+      throw const _Rejected(400, 'The transfer is missing one or more blocks.');
+    }
+    incoming.writing = true;
+    try {
+      state.savedTo = await incoming.writer.finish();
+      state.successful = true;
+      state.done = true;
+      state.status = 'Received';
+      state._abort = null;
+      incoming.expiry?.cancel();
+      _incoming = null;
+      _completed[id] = (peer: peer, until: DateTime.now().add(_resumeWindow));
+      _changed();
+      return {'saved': true};
+    } on FileSystemException {
+      incoming.writing = false;
+      await _discard(
+        incoming,
+        'Could not save the transfer. Check available storage.',
+      );
+      throw const _Rejected(
+        507,
+        'The receiving device could not finish saving the files.',
+      );
+    } finally {
+      incoming.writing = false;
+    }
+  }
+
+  Future<void> _cancelTransfer(Peer peer, String id) async {
+    final incoming = _incoming;
+    if (incoming != null &&
+        incoming.id == id &&
+        identical(incoming.peer, peer)) {
+      incoming.progress.cancel();
+    }
+  }
+
+  Future<void> _discard(_Incoming incoming, String status) async {
+    if (incoming.writing || !identical(_incoming, incoming)) return;
+    _incoming = null;
+    incoming.expiry?.cancel();
+    final state = incoming.progress;
+    try {
+      await incoming.writer.discard();
+      state.status = status;
+    } on FileSystemException {
+      state.status = '$status A partial folder could not be cleaned up.';
+    } finally {
       state.done = true;
       state._abort = null;
       _changed();
@@ -932,9 +1280,7 @@ class Wire extends ChangeNotifier {
     approval?.answer(false);
     sending?.cancel();
     receiving?.cancel();
-    for (final ticket in _tickets.values) {
-      ticket.expiry?.cancel();
-    }
+    _incoming?.expiry?.cancel();
     _beacons?.cancel();
     _discovery?.close();
     unawaited(_server?.close(force: true));
@@ -942,12 +1288,27 @@ class Wire extends ChangeNotifier {
   }
 }
 
+bool _retryable(Object error) => switch (error) {
+  SocketException() || HttpException() || TimeoutException() => true,
+  WireError(:final httpStatus) => const {
+    408,
+    422,
+    425,
+    429,
+    500,
+    502,
+    503,
+    504,
+  }.contains(httpStatus),
+  _ => false,
+};
+
 String _transferError(Object error, TransferProgress progress) {
   if (progress.cancelled) return 'Transfer cancelled.';
   return switch (error) {
     WireError(:final message) => message,
     TimeoutException() =>
-      'No data moved for 15 seconds. Check both devices and try again.',
+      'The connection timed out. Check both devices and try again.',
     FileSystemException() =>
       'A file could not be read or saved. Check storage and try again.',
     SocketException() || HttpException() =>
@@ -1000,14 +1361,22 @@ Future<Map<String, dynamic>> _readJson(
   Stream<List<int>> input,
   int limit,
 ) async {
+  return _decode(await _readBytes(input, limit));
+}
+
+Future<Uint8List> _readBytes(
+  Stream<List<int>> input,
+  int limit, {
+  Duration timeout = _idle,
+}) async {
   final buffer = BytesBuilder(copy: false);
-  await for (final chunk in input.timeout(_idle)) {
+  await for (final chunk in input.timeout(timeout)) {
     if (buffer.length + chunk.length > limit) {
       throw const FormatException('The request is too large.');
     }
     buffer.add(chunk);
   }
-  return _decode(buffer.takeBytes());
+  return buffer.takeBytes();
 }
 
 Future<Map<String, dynamic>> _postJson(
@@ -1029,9 +1398,20 @@ Future<Map<String, dynamic>> _postBytes(
 }
 
 Future<Map<String, dynamic>> _checkResponse(HttpClientResponse response) async {
-  final body = await _readJson(response, 4096);
+  Map<String, dynamic> body;
+  try {
+    body = await _readJson(response, 4096);
+  } on FormatException {
+    throw WireError(
+      'The device returned an incomplete reply.',
+      httpStatus: response.statusCode == 200 ? 502 : response.statusCode,
+    );
+  }
   if (response.statusCode != 200) {
-    throw WireError(body['error']?.toString() ?? 'The device declined.');
+    throw WireError(
+      body['error']?.toString() ?? 'The device declined.',
+      httpStatus: response.statusCode,
+    );
   }
   return body;
 }

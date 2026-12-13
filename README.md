@@ -1,57 +1,57 @@
-# Nearwire
+<p align="center">
+  <img src="docs/media/nearwire-banner.png" alt="Nearwire. Your files. Your Wi-Fi. Android, Windows, and Linux. By Marcline." width="100%">
+</p>
 
-Nearwire sends files and folders directly between Android, Windows, and Linux over the local network.
+<p align="center">
+  <a href="https://bymarcelin.github.io/nearwire/"><strong>Download Nearwire</strong></a>
+  · <a href="https://github.com/byMarcelin/nearwire/releases">Releases</a>
+  · <a href="LICENSE">MIT License</a>
+</p>
 
-## Install
+I built Nearwire because moving a video from my phone to my PC should take a few taps. It sends files and whole folders straight across your local network. Open it on both devices, scan a QR code, and send.
 
-Download the file for your device from [Releases](../../releases).
+## A quick look
 
-| Platform | Download | Open |
-| --- | --- | --- |
-| Android | `Nearwire-Android.apk` | Install the APK on your phone. |
-| Windows x64 | `Nearwire-Windows-x64.zip` | Extract the ZIP and run `nearwire.exe`. |
-| Linux x64 | `Nearwire-Linux-x64.tar.gz` | Extract the archive and run `./nearwire` on a desktop with GTK 3 and `xdg-utils`. |
+| Pair and choose a device | Send a folder |
+| --- | --- |
+| ![Nearwire on Windows with a paired phone](docs/media/nearwire-desktop.png) | ![Nearwire showing a folder transfer with verified progress](docs/media/nearwire-transfer.png) |
 
-Keep the full extracted directory together. Each release provides `SHA256SUMS.txt`.
+## Get it running
 
-## Send from your phone to your PC
+Grab the **APK** for Android, the **ZIP** for Windows, or the **tar.gz** for Linux from the [download page](https://bymarcelin.github.io/nearwire/). Keep the full desktop bundle together after extracting it. On Linux, run `./nearwire` from a desktop with GTK 3 and `xdg-utils`.
 
-1. Open Nearwire on both devices. Join the same Wi-Fi or connect the PC to the same router by Ethernet.
-2. On the PC, select **Show QR**. On Android, select **Scan QR** and scan the PC screen. Approve the pairing on the PC. You can also turn on **Nearby devices** on both devices, select the PC on the phone, and approve when both screens show the same six-digit code.
-3. On Android, tap **Files** or **Folder**, select what to send, and tap **Send**. Accept the transfer on the PC.
-4. On the PC, click **Open saved folder**. The default destination is **Downloads → Nearwire**, and **Change** lets you pick another location.
+1. Connect both devices to the same router. Ethernet works on your computer too.
+2. On your computer, choose **Show QR**. Open Nearwire on Android, scan the code, and approve pairing.
+3. Choose your files or a folder and send. On desktop, the default destination is **Downloads → Nearwire**.
 
-Windows and Linux support dragging files and folders into the send panel. A phone receiving files can use **Save to folder** after the transfer to export them from Nearwire to a folder it can access.
+On Windows and Linux, you can drop files onto the send panel. On Android, use **Save to folder** to export received files.
 
-If Windows asks about firewall access, allow Nearwire on your **private** network. If the devices can reach each other but discovery is unavailable, use QR pairing. Guest Wi-Fi and VPNs can block direct device-to-device connections.
+### Make it yours
 
-## Build
+- **Nearby discovery** is optional. Turn it on for both devices to pair using the matching code.
+- **Trusted devices** can send to you without individual prompts. Open the paired device’s menu and confirm **Trust this device**. This choice applies to incoming files on the device where you turn it on.
+- **Background sharing** is optional on Android and Windows. Android shows a notification while it runs. Windows keeps Nearwire in the tray and can launch it when you sign in.
+- **Block retries** keep checked data on the receiving device and retry the block that failed. You can resume an interrupted transfer while both apps stay running and the receiver’s four-minute resume window stays open. Install the current Nearwire version on both devices before pairing.
 
-The release workflow pins Flutter to 3.50.1. Use the Android SDK and JDK 21 for Android, Visual Studio's **Desktop development with C++** workload for Windows, or Clang, CMake, Ninja, pkg-config, GTK 3 development headers, and liblzma development headers for Linux.
+## Contributing
 
-~~~powershell
+Found a transfer that fails? An [issue](https://github.com/byMarcelin/nearwire/issues/new) with both platforms, the file size, and the transfer message is a great start. Please leave personal files and invite codes out of reports.
+
+Pull requests are welcome. Use Flutter **3.50.1** and run:
+
+```sh
 flutter pub get --enforce-lockfile
 flutter analyze
 flutter test
-flutter build windows --release
-flutter build apk --release
-flutter build linux --release
-~~~
+```
 
-Run the build command for your target platform on a supported host.
+Build your target on a supported host with `flutter build apk --release`, `flutter build windows --release`, or `flutter build linux --release`. Android needs JDK 21 and the Android SDK. Windows needs Visual Studio’s C++ desktop tools. Linux needs Clang, CMake, Ninja, pkg-config, GTK 3 development headers, and liblzma development headers.
 
-## Publish a release
+Publishing a GitHub Release runs the three app builds and attaches the downloads and checksums. Pages deploys separately from `docs/`. The release workflow can use an Android release key through the four `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets. Without them, the APK uses the runner’s debug signing key.
 
-Publish a GitHub Release for a tag that points to a commit containing `.github/workflows/release.yml`. Publishing starts all three builds. After they pass, the workflow attaches the packages and checksums to that release. Leave GitHub's immutable releases setting disabled so the workflow can attach assets after publication.
+## Contributors
 
-For upgrade-compatible Android releases, set the repository Actions secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. Use the same signing key for future versions and increase the Android build number in `pubspec.yaml`. Without these secrets, the workflow signs with the runner's debug key. To switch signing keys, export any received files before uninstalling the previous build.
+- [Marcline](https://github.com/byMarcelin) · Maintainer
+- [See everyone who has contributed](https://github.com/byMarcelin/nearwire/graphs/contributors)
 
-## Transfer behavior
-
-UDP broadcasts advertise discoverable devices only when the switch is on. Pairing uses a QR invite with a certificate fingerprint and a one-time secret, or nearby discovery with a six-digit confirmation code tied to both devices' certificates. Transfers use TLS over TCP, require receiver approval, and stream files directly from the selected storage. The receiver publishes the completed folder after every byte arrives. Interrupted uploads get cleaned up and can be retried from the beginning.
-
-Pairing lasts while both apps stay open. Keep Nearwire in the foreground on Android during a transfer.
-
-## License
-
-[MIT](LICENSE)
+<p align="center">Made with love by <a href="https://github.com/byMarcelin"><strong>Marcline</strong></a>. ♥</p>
