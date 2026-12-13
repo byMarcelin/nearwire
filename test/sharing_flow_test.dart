@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart' show Divider, Theme, ThemeMode;
+import 'package:material_ui/material_ui.dart'
+    show Divider, Icons, OutlinedButton, Theme, ThemeMode;
 import 'package:nearwire/app_preferences.dart';
 import 'package:nearwire/private_store.dart';
 import 'package:nearwire/transfer_files.dart';
@@ -110,6 +111,14 @@ void main() {
       await tester.tap(find.byTooltip('Nearwire settings'));
       await tester.pumpAndSettle();
       expect(find.text('Theme'), findsOneWidget);
+      Finder selectedMark(String theme) => find.descendant(
+        of: find.ancestor(
+          of: find.text(theme),
+          matching: find.byType(OutlinedButton),
+        ),
+        matching: find.byIcon(Icons.check_rounded),
+      );
+      expect(selectedMark('System'), findsOneWidget);
 
       await tester.tap(find.text('Dark'));
       await tester.pumpAndSettle();
@@ -117,8 +126,12 @@ void main() {
         Theme.of(tester.element(find.text('Theme'))).brightness,
         Brightness.dark,
       );
+      expect(selectedMark('Dark'), findsOneWidget);
+      expect(selectedMark('System'), findsNothing);
       await tester.tap(find.text('Light'));
       await tester.pumpAndSettle();
+      expect(selectedMark('Light'), findsOneWidget);
+      expect(selectedMark('Dark'), findsNothing);
       expect(
         Theme.of(tester.element(find.text('Theme'))).brightness,
         Brightness.light,

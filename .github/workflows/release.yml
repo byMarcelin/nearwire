@@ -42,6 +42,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
 
       - name: Install Linux build dependencies
         if: matrix.platform == 'Linux'
@@ -101,7 +102,17 @@ jobs:
           else
             echo "::notice::The APK uses the runner's debug signing key. Configure Android signing secrets for upgrade-compatible releases."
           fi
-          flutter build apk --release --no-pub
+          build_log="$RUNNER_TEMP/nearwire-android-build.log"
+          for delay in 30 90 0; do
+            if flutter build apk --release --no-pub 2>&1 | tee "$build_log"; then
+              break
+            fi
+            if (( delay == 0 )) || ! grep -Eq 'Received status code (429|502|503|504)([^0-9]|$)' "$build_log"; then
+              exit 1
+            fi
+            echo "::warning::A Gradle dependency server is temporarily unavailable. Retrying in ${delay}s."
+            sleep "$delay"
+          done
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/Nearwire-Android.apk
           mapfile -t signers < <(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -Vr)
@@ -180,6 +191,7 @@ jobs:
   attach:
     name: Attach downloads to the published release
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -201,9 +213,23 @@ jobs:
           RELEASE_ID: ${{ github.event.release.id }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          assets=(Nearwire-Android.apk Nearwire-Linux-x64.tar.gz Nearwire-Windows-x64.zip Nearwire-Windows-x64-Setup.exe)
-          for asset in "${assets[@]}"; do test -s "$asset"; done
-          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          expected=(Nearwire-Android.apk Nearwire-Linux-x64.tar.gz Nearwire-Windows-x64.zip Nearwire-Windows-x64-Setup.exe)
+          assets=()
+          for asset in "${expected[@]}"; do
+            if [[ -s "$asset" ]]; then
+              assets+=("$asset")
+            fi
+          done
+          if (( ${#assets[@]} == 0 )); then
+            echo '::error::No release packages are available to upload.'
+            exit 1
+          fi
+          if (( ${#assets[@]} == ${#expected[@]} )); then
+            sha256sum "${assets[@]}" > SHA256SUMS.txt
+            assets+=(SHA256SUMS.txt)
+          else
+            echo '::warning::Publishing available packages. SHA256SUMS.txt will be added once all platforms succeed.'
+          fi
 
           release="$(gh api "repos/$GH_REPO/releases/$RELEASE_ID")"
           if jq -e '.immutable == true' <<< "$release" >/dev/null; then
@@ -212,7 +238,7 @@ jobs:
           fi
 
           missing=()
-          for asset in "${assets[@]}" SHA256SUMS.txt; do
+          for asset in "${assets[@]}"; do
             digest="$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | (.digest // "unavailable")' <<< "$release")"
             if [[ -z "$digest" ]]; then
               missing+=("$asset")

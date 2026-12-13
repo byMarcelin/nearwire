@@ -1768,68 +1768,133 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
 
   Widget _appearance() => Row(
     children: [
-      for (final (mode, name, icon, canvas, ink) in const [
-        (
-          ThemeMode.system,
-          'System',
-          Icons.brightness_auto_outlined,
-          Color(0xff778983),
-          Color(0xfff8faf8),
-        ),
-        (
-          ThemeMode.light,
-          'Light',
-          Icons.light_mode_outlined,
-          Color(0xffedf2ef),
-          Color(0xff31564d),
-        ),
-        (
-          ThemeMode.dark,
-          'Dark',
-          Icons.dark_mode_outlined,
-          Color(0xff202b2c),
-          Color(0xffb1d3c7),
-        ),
+      for (final (mode, label, icon) in const [
+        (ThemeMode.system, 'System', Icons.brightness_auto_outlined),
+        (ThemeMode.light, 'Light', Icons.light_mode_outlined),
+        (ThemeMode.dark, 'Dark', Icons.dark_mode_outlined),
       ]) ...[
         if (mode != ThemeMode.system) const SizedBox(width: 8),
-        Expanded(
-          child: Semantics(
-            selected: widget.preferences.theme == mode,
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.all(6),
-                foregroundColor: context.colors.onSurface,
-                backgroundColor: widget.preferences.theme == mode
-                    ? context.colors.primaryContainer
-                    : null,
-                side: BorderSide(
-                  color: widget.preferences.theme == mode ? _accent : _line,
-                ),
-              ),
-              onPressed: _changingSettings
-                  ? null
-                  : () => _changeSetting(() => widget.onThemeChanged(mode)),
-              child: Column(
-                children: [
-                  Container(
-                    width: double.infinity,
-                    height: 55,
-                    decoration: BoxDecoration(
-                      color: canvas,
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Icon(icon, color: ink, size: 22),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ],
-              ),
-            ),
-          ),
-        ),
+        Expanded(child: _themeOption(mode, label, icon)),
       ],
     ],
   );
+
+  Widget _themeOption(ThemeMode mode, String label, IconData icon) {
+    final colors = context.colors;
+    final selected = widget.preferences.theme == mode;
+    final system = mode == ThemeMode.system;
+    final light = mode == ThemeMode.light;
+    const lightPreview = Color(0xffedf2ef);
+    const darkPreview = Color(0xff202b2c);
+    return Semantics(
+      selected: selected,
+      child: OutlinedButton(
+        style:
+            OutlinedButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: colors.onSurface,
+              backgroundColor: selected
+                  ? colors.primaryContainer
+                  : colors.surface,
+            ).copyWith(
+              side: WidgetStateProperty.resolveWith(
+                (states) => BorderSide(
+                  color: selected || states.contains(WidgetState.focused)
+                      ? colors.primary
+                      : states.contains(WidgetState.hovered)
+                      ? colors.onSurfaceVariant
+                      : colors.outline,
+                ),
+              ),
+              overlayColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.pressed)) {
+                  return colors.onSurface.withValues(alpha: .11);
+                }
+                if (states.contains(WidgetState.hovered) ||
+                    states.contains(WidgetState.focused)) {
+                  return colors.onSurface.withValues(alpha: .05);
+                }
+                return null;
+              }),
+            ),
+        onPressed: _changingSettings
+            ? null
+            : () => _changeSetting(() => widget.onThemeChanged(mode)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(7, 7, 7, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: double.infinity,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: light ? lightPreview : darkPreview,
+                  gradient: system
+                      ? const LinearGradient(
+                          colors: [lightPreview, darkPreview],
+                          stops: [.5, .5],
+                        )
+                      : null,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: system
+                              ? const Color(0xff536661)
+                              : Colors.transparent,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(5),
+                          child: Icon(
+                            icon,
+                            color: light
+                                ? const Color(0xff31564d)
+                                : lightPreview,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (selected)
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: CircleAvatar(
+                          radius: 8,
+                          backgroundColor: colors.primary,
+                          child: Icon(
+                            Icons.check_rounded,
+                            size: 12,
+                            color: colors.onPrimary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _backgroundSettings() => Column(
     children: [
