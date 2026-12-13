@@ -10,11 +10,12 @@
 <title>Nearwire — Files across your Wi-Fi</title>
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
+<script src="downloads.js" defer></script>
 </head>
 <body>
 <header class="shell">
   <a class="brand" href="./" aria-label="Nearwire home"><img src="icon.png" alt="" width="36" height="36">Nearwire</a>
-  <nav aria-label="Main navigation"><a href="#setup">How it works</a><a href="https://github.com/byMarcelin/nearwire">GitHub</a></nav>
+  <nav aria-label="Main navigation"><a href="#setup">How it works</a><a href="https://github.com/byMarcelin/nearwire">GitHub</a><a class="nav-download" href="#download">Downloads</a></nav>
 </header>
 <main>
   <section class="hero shell" aria-labelledby="title">
@@ -22,18 +23,25 @@
       <div class="kicker"><span></span> LOCAL FILE SHARING</div>
       <h1 id="title">Big files.<br><em>Short distance.</em></h1>
       <p class="lead">Move a video, an archive, or a whole folder between your phone and computer. Pair once, then send directly across your Wi-Fi.</p>
-      <div class="actions"><a class="button primary" href="#download">Download Nearwire</a><a class="button secondary" href="https://github.com/byMarcelin/nearwire">View source</a></div>
-      <p class="platforms">Android <b></b> Windows <b></b> Linux</p>
+      <div class="actions"><a class="button primary" id="recommended" href="https://github.com/byMarcelin/nearwire/releases">Get Nearwire</a><a class="button secondary" href="#download">All downloads</a></div>
+      <p id="download-note" class="platforms" aria-live="polite">For Android, Windows, and Linux</p>
     </div>
-    <div class="preview" role="img" aria-label="Illustration of Nearwire sending a folder from an Android phone to a Windows computer">
+    <div class="preview" role="img" aria-label="Illustration of an encrypted folder transfer from an Android phone to a computer">
       <div class="scopes"></div>
       <div class="desktop">
-        <div class="titlebar"><span class="name"><img src="icon.png" alt=""> Nearwire</span><span class="caption">ENCRYPTED LINK</span></div>
-        <div class="device"><div class="glyph">▣</div><div><strong>Studio PC</strong><small>Windows · Nearby</small></div><span class="ready">Paired</span></div>
-        <div class="transfer"><div class="transfer-name"><div><strong>Weekend footage</strong><small>Receiving from Galaxy</small></div><span>68%</span></div><div class="track"><i></i></div><small>Folder and original files</small></div>
+        <div class="titlebar"><span class="name"><img src="icon.png" alt=""> Nearwire</span><span class="window-controls" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="preview-inner">
+          <div class="preview-heading"><div><small>YOUR NETWORK</small><strong>Share across your Wi-Fi</strong></div><span class="ready">Encrypted</span></div>
+          <div class="device-line">
+            <div class="device"><div class="glyph">▣</div><div><strong>Studio PC</strong><small>Windows</small></div></div>
+            <i class="connecting" aria-hidden="true"></i>
+            <div class="device"><div class="glyph">▯</div><div><strong>Galaxy</strong><small>Android</small></div></div>
+          </div>
+          <div class="transfer"><div class="transfer-name"><div><strong>Weekend footage</strong><small>Receiving a folder · 6 files</small></div><span>68%</span></div><div class="track"><i></i></div><small>Original files and folder structure</small></div>
+        </div>
       </div>
-      <div class="phone"><span class="phone-camera"></span><div class="phone-top"><img src="icon.png" alt=""> Nearwire</div><small>Sending to Studio PC</small><div class="file"><span>▧</span>Weekend footage</div><span class="phone-badge">Wi-Fi transfer</span></div>
-      <span class="preview-label">Interface illustration</span>
+      <div class="phone"><span class="phone-camera"></span><div class="phone-top"><img src="icon.png" alt=""> Nearwire</div><small>Sending to Studio PC</small><div class="file"><span>▧</span>Weekend footage</div><div class="track"><i></i></div><span class="phone-badge">Trusted device</span></div>
+      <span class="preview-label">Transfer illustration</span>
     </div>
   </section>
   <section class="details shell" aria-label="Nearwire features">
@@ -51,11 +59,15 @@
   </section>
   <section class="download shell" id="download">
     <div class="download-inner">
-      <div><div class="kicker"><span></span> OPEN SOURCE · MIT</div><h2>Get Nearwire</h2><p>Find the APK, Windows ZIP, and Linux archive on GitHub Releases.</p></div>
-      <a class="button primary" href="https://github.com/byMarcelin/nearwire/releases">See GitHub Releases</a>
+      <div class="download-title"><div><div class="kicker"><span></span> OPEN SOURCE · MIT</div><h2>Download Nearwire</h2><p id="release-note" aria-live="polite">Find the latest builds for your devices.</p></div><a class="button secondary" href="https://github.com/byMarcelin/nearwire/releases">Release notes</a></div>
+      <div class="downloads-grid" aria-label="Downloads by platform">
+        <article class="platform-card" data-platform="android"><span class="system-icon android-icon" aria-hidden="true">▯</span><div><h3>Android</h3><p>Universal APK</p></div><a href="https://github.com/byMarcelin/nearwire/releases/latest/download/Nearwire-Android.apk" data-filename="Nearwire-Android.apk">Download APK</a></article>
+        <article class="platform-card" data-platform="windows"><span class="system-icon windows-icon" aria-hidden="true">▦</span><div><h3>Windows</h3><p>64-bit portable ZIP</p></div><a href="https://github.com/byMarcelin/nearwire/releases/latest/download/Nearwire-Windows-x64.zip" data-filename="Nearwire-Windows-x64.zip">Download ZIP</a></article>
+        <article class="platform-card" data-platform="linux"><span class="system-icon linux-icon" aria-hidden="true">⌘</span><div><h3>Linux</h3><p>64-bit tar.gz archive</p></div><a href="https://github.com/byMarcelin/nearwire/releases/latest/download/Nearwire-Linux-x64.tar.gz" data-filename="Nearwire-Linux-x64.tar.gz">Download tar.gz</a></article>
+      </div>
     </div>
   </section>
 </main>
-<footer class="shell"><a class="brand" href="./"><img src="icon.png" alt="" width="30" height="30">Nearwire</a><span>Independent and open source.</span><a href="https://github.com/byMarcelin/nearwire/blob/main/LICENSE">MIT license</a></footer>
+<footer class="shell"><a class="brand" href="./"><img src="icon.png" alt="" width="30" height="30">Nearwire</a><span>Made with love by <a href="https://github.com/byMarcelin">Marcline</a>.</span><a href="https://github.com/byMarcelin/nearwire/blob/main/LICENSE">MIT license</a></footer>
 </body>
 </html>
