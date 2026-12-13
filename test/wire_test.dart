@@ -14,6 +14,7 @@ void main() {
   late Directory temp;
   late Wire pc;
   late Wire phone;
+  late int discoveryPort;
   late bool Function(int)? dropAcknowledgement;
 
   test('block checksum matches the published CRC-32 vector', () {
@@ -26,14 +27,19 @@ void main() {
   setUp(() async {
     dropAcknowledgement = null;
     temp = await Directory.systemTemp.createTemp('nearwire-test-');
+    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    discoveryPort = socket.port;
+    socket.close();
     pc = Wire(
       name: 'Test PC',
+      discoveryPort: discoveryPort,
       platform: 'Windows',
       destination: Directory(p.join(temp.path, 'pc')),
       dropAcknowledgement: (block) => dropAcknowledgement?.call(block) ?? false,
     );
     phone = Wire(
       name: 'Test phone',
+      discoveryPort: discoveryPort,
       platform: 'Android',
       destination: Directory(p.join(temp.path, 'phone')),
     );
@@ -125,7 +131,7 @@ void main() {
             jsonEncode({'nearwire': wireVersion, ...phoneDevice.toJson()}),
           ),
           InternetAddress.loopbackIPv4,
-          45837,
+          discoveryPort,
         );
         for (var i = 0; i < 30 && pc.nearby.isEmpty; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -166,6 +172,40 @@ void main() {
       );
       expect(pc.approval, isNull);
       expect(pc.peers, isEmpty);
+    },
+  );
+
+  test(
+    'approve to uses the alternate directory only for that transfer',
+    () async {
+      final invite = await pc.openInvite();
+      final alternate = Directory(p.join(temp.path, 'picked'));
+      var chooseAlternate = true;
+      pc.addListener(() {
+        final prompt = pc.approval;
+        if (prompt == null) return;
+        if (prompt.batch != null && chooseAlternate) {
+          prompt.destination = alternate;
+        }
+        prompt.answer(true);
+      });
+      final peer = await phone.pair(invite.device, inviteKey: invite.key);
+      final source = await File(p.join(temp.path, 'archive.rar'))
+          .writeAsString('archive');
+      final batch = FileBatch(await entriesForLocalPaths([source.path]));
+
+      await phone.send(peer, batch);
+      expect(
+        await File(p.join(alternate.path, 'archive.rar')).readAsString(),
+        'archive',
+      );
+      expect(await pc.destination.exists(), isFalse);
+      chooseAlternate = false;
+      await phone.send(peer, batch);
+      expect(
+        await File(p.join(pc.destination.path, 'archive.rar')).readAsString(),
+        'archive',
+      );
     },
   );
 

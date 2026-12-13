@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
-import 'identity.dart';
+import 'receive_files.dart';
 import 'transfer_files.dart';
 
 const blockSize = 8 * 1024 * 1024;
@@ -143,25 +143,25 @@ class StagedBatch {
     }
   }
 
-  Future<String> finish() async {
+  Future<String> finish({bool deferDelivery = false}) async {
     await _open();
     await _prepareEntry();
     if (_entry != batch.entries.length) {
       throw StateError('The batch is incomplete.');
     }
-    final timestamp = DateTime.now()
-        .toLocal()
-        .toIso8601String()
-        .substring(0, 19)
-        .replaceAll(':', '-')
-        .replaceFirst('T', ' ');
-    final path = p.join(
-      destination.path,
-      'Nearwire $timestamp ${secret().substring(0, 6)}',
+    final staging = _staging!;
+    final ready = await staging.rename(
+      p.join(
+        destination.path,
+        p
+            .basename(staging.path)
+            .replaceFirst('.nearwire-part-', '.nearwire-ready-'),
+      ),
     );
-    final saved = await _staging!.rename(path);
     _staging = null;
-    return saved.path;
+    if (deferDelivery) return ready.path;
+    await deliverFiles(ready, LocalReceiveFolder(destination));
+    return destination.path;
   }
 
   Future<void> discard() async {

@@ -7,11 +7,12 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 import 'package:flutter/foundation.dart';
 
 import 'block_transfer.dart';
+import 'receive_files.dart';
 import 'identity.dart';
 import 'private_store.dart';
 import 'transfer_files.dart';
 
-const _discoveryPort = 45837;
+const _defaultDiscoveryPort = 45837;
 const _listenerPort = 45838;
 const wireVersion = 2;
 const _resumeWindow = Duration(minutes: 4);
@@ -162,6 +163,8 @@ class Approval {
   final String? code;
   final FileBatch? batch;
   final _answer = Completer<bool>();
+  Directory? destination;
+  ReceiveFolder? receiveTarget;
 
   void answer(bool accepted) {
     if (!_answer.isCompleted) _answer.complete(accepted);
@@ -184,6 +187,12 @@ class TransferProgress {
   double bytesPerSecond = 0;
   String status = 'Waiting for approval…';
   String? savedTo;
+  String? publishedTo;
+  ReceiveFolder? receiveTarget;
+  String? receiveDirectory;
+  int renamedItems = 0;
+  int skippedItems = 0;
+  bool publishFailed = false;
   bool done = false;
   bool successful = false;
   bool retryable = false;
@@ -266,23 +275,37 @@ class _PairChallenge {
 
 class Wire extends ChangeNotifier {
   Wire({
-    required this.name,
+    required String name,
     required this.platform,
     required this.destination,
     Directory? privateDirectory,
     this.dropAcknowledgement,
-  }) : _store = privateDirectory == null
+    this.deferDelivery = false,
+    this.discoveryPort = _defaultDiscoveryPort,
+  }) : _name = _deviceName(name),
+       _store = privateDirectory == null
            ? null
            : PrivateStore(privateDirectory);
 
   @visibleForTesting
   final bool Function(int block)? dropAcknowledgement;
 
+  @visibleForTesting
+  final int discoveryPort;
+  final bool deferDelivery;
   final PrivateStore? _store;
 
-  final String name;
+  String _name;
+  String get name => _name;
+
+  set name(String value) {
+    _name = _deviceName(value);
+    _changed();
+  }
+
   final String platform;
   Directory destination;
+  ReceiveFolder? receiveTarget;
   final Map<String, Peer> _peers = {};
   final Map<String, ({Device device, DateTime seen})> _nearby = {};
   _Incoming? _incoming;
@@ -445,7 +468,7 @@ class Wire extends ChangeNotifier {
     if (!ready || discoverable) return;
     final socket = await RawDatagramSocket.bind(
       InternetAddress.anyIPv4,
-      _discoveryPort,
+      discoveryPort,
       reuseAddress: true,
     );
     if (_disposed || discoverable) {
@@ -501,7 +524,7 @@ class Wire extends ChangeNotifier {
       _discovery?.send(
         payload,
         InternetAddress('255.255.255.255'),
-        _discoveryPort,
+        discoveryPort,
       );
     } on SocketException {
       // A network interface may disappear while the app is open.
@@ -1097,7 +1120,8 @@ class Wire extends ChangeNotifier {
       throw const _Rejected(403, 'Open Nearwire on the other device.');
     }
     final batch = FileBatch(entries.map(FileEntry.fromJson));
-    if (!peer.trusted) await _approve(Approval(peer.device, batch: batch));
+    final prompt = Approval(peer.device, batch: batch);
+    if (!peer.trusted) await _approve(prompt);
     if (!identical(_peers[peer.device.pin], peer)) {
       throw const _Rejected(401, 'This device needs to pair again.');
     }
@@ -1107,13 +1131,16 @@ class Wire extends ChangeNotifier {
         'The other device is already receiving a transfer.',
       );
     }
+    final folder = prompt.destination ?? destination;
     final state = receiving = TransferProgress(peer.device, batch)
+      ..receiveTarget = prompt.receiveTarget ?? receiveTarget
+      ..receiveDirectory = folder.path
       ..status = 'Receiving…';
     final incoming = _incoming = _Incoming(
       id,
       peer,
       state,
-      StagedBatch(destination, batch),
+      StagedBatch(folder, batch),
       manifest,
     );
     state._abort = () => unawaited(_discard(incoming, 'Transfer cancelled.'));
@@ -1223,7 +1250,9 @@ class Wire extends ChangeNotifier {
     }
     incoming.writing = true;
     try {
-      state.savedTo = await incoming.writer.finish();
+      state.savedTo = await incoming.writer.finish(
+        deferDelivery: deferDelivery,
+      );
       state.successful = true;
       state.done = true;
       state.status = 'Received';

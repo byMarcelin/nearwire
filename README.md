@@ -14,7 +14,9 @@ I built Nearwire because moving a video from my phone to my PC should take a few
 
 | Pair and choose a device | Send a folder |
 | --- | --- |
-| ![Nearwire on Windows with a paired phone](docs/media/nearwire-desktop.png) | ![Nearwire showing a folder transfer with verified progress](docs/media/nearwire-transfer.png) |
+| ![Nearwire on Windows with a paired phone](docs/media/nearwire-desktop.png) | ![Nearwire ready to send files or folders to a paired phone](docs/media/nearwire-transfer.png) |
+
+[First-run setup](docs/media/nearwire-setup.png) · [Dark settings](docs/media/nearwire-settings.png) · [Light settings](docs/media/nearwire-light.png)
 
 ## Get it running
 
@@ -24,7 +26,9 @@ Grab the **APK** for Android, the **ZIP** for Windows, or the **tar.gz** for Lin
 2. On your computer, choose **Show QR**. Open Nearwire on Android, scan the code, and approve pairing.
 3. Choose your files or a folder and send. On desktop, the default destination is **Downloads → Nearwire**.
 
-On Windows and Linux, you can drop files onto the send panel. On Android, use **Save to folder** to export received files.
+On Windows and Linux, you can drop files onto the send panel. On Android, choose a receive folder during setup or in **Settings → Sharing** to save incoming files there automatically. If you use the Nearwire inbox, open the transfer and choose **Save to folder** to export it.
+
+**Approve** uses your receive folder. **Approve to…** lets you save one transfer somewhere else. Files keep their names and folders keep their structure. If a name is already in use, choose **Replace**, **Rename**, or **Skip**.
 
 ### Make it yours
 

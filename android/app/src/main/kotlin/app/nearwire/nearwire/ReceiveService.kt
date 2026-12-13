@@ -32,6 +32,8 @@ internal object NearwireRuntime {
             when (call.method) {
                 "deviceName" -> result.success(Build.MODEL)
                 "keepAwake" -> result.success(null)
+                "receiveFolder", "receiveTarget", "receiveChildren", "receiveSubfolder", "receiveFile" ->
+                    AndroidReceiveFolder.handle(context, call, result)
                 "openRead", "read", "closeRead" -> NativeFileStreams.work(result) {
                     NativeFileStreams.read(context, call)
                 }

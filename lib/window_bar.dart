@@ -1,0 +1,139 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/window_manager.dart';
+
+import 'app_theme.dart';
+
+class NearwireMark extends StatelessWidget {
+  const NearwireMark({super.key, this.size = 29});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: context.colors.primaryContainer,
+      borderRadius: BorderRadius.circular(size * .27),
+    ),
+    child: Icon(
+      Icons.compare_arrows_rounded,
+      color: context.colors.primary,
+      size: size * .68,
+    ),
+  );
+}
+
+class NearwireWindowBar extends StatefulWidget {
+  const NearwireWindowBar({super.key});
+
+  @override
+  State<NearwireWindowBar> createState() => _NearwireWindowBarState();
+}
+
+class _NearwireWindowBarState extends State<NearwireWindowBar>
+    with WindowListener {
+  bool _maximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    windowManager.isMaximized().then((value) {
+      if (mounted) setState(() => _maximized = value);
+    });
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  @override
+  void onWindowMaximize() => setState(() => _maximized = true);
+
+  @override
+  void onWindowUnmaximize() => setState(() => _maximized = false);
+
+  Future<void> _toggleMaximize() =>
+      _maximized ? windowManager.unmaximize() : windowManager.maximize();
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Theme.of(context).scaffoldBackgroundColor,
+    child: SizedBox(
+      height: 42,
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => windowManager.startDragging(),
+              onDoubleTap: _toggleMaximize,
+              child: const Padding(
+                padding: EdgeInsets.only(left: 14),
+                child: Row(
+                  children: [
+                    NearwireMark(size: 23),
+                    SizedBox(width: 9),
+                    Text(
+                      'Nearwire',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          _Caption(
+            label: 'Minimize',
+            icon: Icons.remove_rounded,
+            onPressed: windowManager.minimize,
+          ),
+          _Caption(
+            label: _maximized ? 'Restore' : 'Maximize',
+            icon: _maximized ? Icons.filter_none : Icons.crop_square_rounded,
+            onPressed: _toggleMaximize,
+          ),
+          _Caption(
+            label: 'Close',
+            icon: Icons.close_rounded,
+            onPressed: windowManager.close,
+            close: true,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _Caption extends StatelessWidget {
+  const _Caption({
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+    this.close = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onPressed;
+  final bool close;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 45,
+    height: 42,
+    child: IconButton(
+      tooltip: label,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(
+        shape: const RoundedRectangleBorder(),
+        hoverColor: close
+            ? context.colors.errorContainer
+            : context.colors.surfaceContainerHighest,
+      ),
+      icon: Icon(icon, size: 16),
+    ),
+  );
+}

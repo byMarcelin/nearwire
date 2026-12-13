@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'receive_files.dart';
 import 'transfer_files.dart';
 
 const _android = MethodChannel('nearwire/storage');
@@ -86,8 +87,75 @@ Future<Directory> receiveDirectory() async {
   return Directory(p.join(downloads.path, 'Nearwire'));
 }
 
-Future<Directory?> changeReceiveDirectory() async {
+Future<String?> receiveFolderLabel() async {
+  if (Platform.isAndroid) {
+    return _android.invokeMethod<String>('receiveFolder');
+  }
+  return (await receiveDirectory()).path;
+}
+
+Future<String?> chooseAndroidReceiveFolder() =>
+    _android.invokeMethod<String>('chooseReceiveFolder');
+
+Future<void> clearAndroidReceiveFolder() =>
+    _android.invokeMethod<void>('clearReceiveFolder');
+
+Future<AndroidReceiveFolder?> androidReceiveTarget({bool pick = false}) async {
+  final target = await _android.invokeMapMethod<String, String>(
+    pick ? 'pickReceiveTarget' : 'receiveTarget',
+  );
+  if (target == null) return null;
+  return AndroidReceiveFolder(target['tree']!, target['label']!);
+}
+
+class AndroidReceiveFolder implements ReceiveFolder {
+  AndroidReceiveFolder(this._tree, this.label, [this._id]);
+  final String _tree;
+  final String? _id;
+  @override
+  final String label;
+
+  Map<String, Object?> get _location => {'tree': _tree, 'id': _id};
+
+  @override
+  Future<Map<String, ReceiveItem>> children() async {
+    final entries = await _android.invokeMapMethod<String, bool>(
+      'receiveChildren',
+      _location,
+    );
+    return entries!.map(
+      (name, folder) =>
+          MapEntry(name, folder ? ReceiveItem.directory : ReceiveItem.file),
+    );
+  }
+
+  @override
+  Future<ReceiveFolder> directory(String name) async {
+    final id = await _android.invokeMethod<String>('receiveSubfolder', {
+      ..._location,
+      'name': name,
+    });
+    return AndroidReceiveFolder(_tree, label, id!);
+  }
+
+  @override
+  Future<void> putFile(File source, String name, {required bool replace}) =>
+      _android.invokeMethod<void>('receiveFile', {
+        ..._location,
+        'name': name,
+        'source': source.path,
+        'replace': replace,
+      });
+}
+
+Future<Directory?> chooseReceiveDirectory() async {
   final path = await getDirectoryPath(confirmButtonText: 'Save here');
+  return path == null ? null : Directory(path);
+}
+
+Future<Directory?> changeReceiveDirectory() async {
+  final directory = await chooseReceiveDirectory();
+  final path = directory?.path;
   if (path == null) return null;
   final support = await getApplicationSupportDirectory();
   await support.create(recursive: true);
@@ -155,10 +223,7 @@ Future<void> keepAwake(bool enabled) async {
 }
 
 Future<bool> showReceived(String path) async {
-  if (Platform.isAndroid) {
-    return await _android.invokeMethod<bool>('export', {'source': path}) ??
-        false;
-  }
+  if (Platform.isAndroid) return false;
   if (Platform.isLinux) {
     final result = await Process.run('xdg-open', [path]);
     if (result.exitCode != 0) {

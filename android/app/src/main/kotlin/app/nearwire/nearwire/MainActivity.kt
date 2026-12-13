@@ -12,12 +12,10 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.view.WindowManager
-import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var backgroundPermission: MethodChannel.Result? = null
@@ -25,8 +23,7 @@ class MainActivity : FlutterActivity() {
 
     private data class Pick(
         val method: String,
-        val result: MethodChannel.Result,
-        val source: String?
+        val result: MethodChannel.Result
     )
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -63,7 +60,10 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(null)
                     }
-                    "pickFiles", "pickFolder", "export" -> openPicker(call, result)
+                    "pickFiles", "pickFolder", "pickReceiveTarget", "chooseReceiveFolder" -> openPicker(call, result)
+                    "receiveFolder", "clearReceiveFolder", "receiveTarget",
+                    "receiveChildren", "receiveSubfolder", "receiveFile" ->
+                        AndroidReceiveFolder.handle(applicationContext, call, result)
                     "openRead", "read", "closeRead" -> NativeFileStreams.work(result) { NativeFileStreams.read(applicationContext, call) }
                     else -> result.notImplemented()
                 }
@@ -85,10 +85,16 @@ class MainActivity : FlutterActivity() {
         } else {
             Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                 putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                if (call.method == "chooseReceiveFolder" || call.method == "pickReceiveTarget") {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                }
+                if (call.method == "chooseReceiveFolder") {
+                    addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
             }
         }
         try {
-            pendingPicker = Pick(call.method, result, call.argument("source"))
+            pendingPicker = Pick(call.method, result)
             startActivityForResult(intent, PICK_REQUEST)
         } catch (_: Exception) {
             pendingPicker = null
@@ -120,8 +126,11 @@ class MainActivity : FlutterActivity() {
                 }
                 "pickFolder" -> readTree(requireNotNull(data.data))
                 else -> {
-                    export(File(requireNotNull(pick.source)), requireNotNull(data.data))
-                    true
+                    val remember = pick.method == "chooseReceiveFolder"
+                    val target = AndroidReceiveFolder.choose(
+                        applicationContext, requireNotNull(data.data), data.flags, remember
+                    )
+                    if (remember) target.getValue("label") else target
                 }
             }
         }
@@ -178,39 +187,6 @@ class MainActivity : FlutterActivity() {
             }
         }
         return entries
-    }
-
-    private fun export(source: File, tree: Uri) {
-        val receivedRoot = File(filesDir, "Received").canonicalFile
-        val directory = source.canonicalFile
-        check(directory.parentFile == receivedRoot && directory.isDirectory) { "This transfer is no longer available." }
-        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val target = DocumentsContract.createDocument(contentResolver, parent, Document.MIME_TYPE_DIR, directory.name)
-            ?: error("Android could not create the destination folder.")
-        try {
-            copyChildren(directory, target)
-        } catch (error: Exception) {
-            runCatching { DocumentsContract.deleteDocument(contentResolver, target) }
-            throw error
-        }
-    }
-
-    private fun copyChildren(source: File, parent: Uri) {
-        for (child in source.listFiles() ?: error("Android could not open the received folder.")) {
-            val type = if (child.isDirectory) Document.MIME_TYPE_DIR
-                else MimeTypeMap.getSingleton().getMimeTypeFromExtension(child.extension.lowercase())
-                    ?: "application/octet-stream"
-            val target = DocumentsContract.createDocument(contentResolver, parent, type, child.name)
-                ?: error("Android could not create ${child.name}.")
-            if (child.isDirectory) {
-                copyChildren(child, target)
-            } else {
-                val output = contentResolver.openOutputStream(target) ?: error("Android could not save ${child.name}.")
-                output.use { destination ->
-                    child.inputStream().use { input -> input.copyTo(destination, 256 * 1024) }
-                }
-            }
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

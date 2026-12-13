@@ -19,6 +19,7 @@ dependencies:
   path_provider: ^2.1.6
   pointycastle: ^4.0.0
   qr_flutter: ^4.1.0
+  window_manager: ^0.5.2
 
 dev_dependencies:
   flutter_test:
@@ -27,3 +28,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/OFL.txt
+  fonts:
+    - family: Recursive
+      fonts:
+        - asset: assets/fonts/Recursive-VF.ttf
