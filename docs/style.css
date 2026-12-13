@@ -1,0 +1,66 @@
+:root{color-scheme:dark;--bg:#0e1512;--ink:#f0f6ef;--quiet:#aabbae;--bright:#c9fa79;--line:#303f34;--panel:#17221b;--max:1180px}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,"Segoe UI",system-ui,sans-serif;line-height:1.55}
+a{color:inherit;text-decoration:none}
+a:focus-visible{outline:2px solid var(--bright);outline-offset:5px;border-radius:4px}
+a:hover{color:var(--bright)}
+.shell{max-width:var(--max);margin:auto;padding-inline:32px}
+header,footer{min-height:80px;display:flex;align-items:center;justify-content:space-between;gap:20px}
+header{border-bottom:1px solid #233129}
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:22px;font-weight:800;letter-spacing:-.055em;white-space:nowrap}
+nav{display:flex;align-items:center;gap:30px;color:var(--quiet);font-size:15px;font-weight:600}
+.hero{display:grid;grid-template-columns:1.03fr 1fr;align-items:center;gap:3%;padding-block:99px 89px}
+.kicker{display:flex;align-items:center;gap:9px;color:var(--bright);font-size:.82rem;letter-spacing:.15em;font-weight:750}
+.kicker span,.platforms b{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--bright)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(3.35rem,6.8vw,6.8rem);font-weight:800;line-height:.94;letter-spacing:-.084em;margin:22px 0 26px}
+h1 em{color:var(--bright);font-style:normal}
+.lead{max-width:36ch;color:#b8c6bd;font-size:clamp(1.03rem,1.7vw,1.23rem)}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin:30px 0 23px}
+.button{font-weight:750;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:10px 17px;border-radius:10px;border:1px solid transparent;text-align:center}
+.primary{background:var(--bright);color:#142012}
+.primary:hover{color:#142012;background:#d8ff9c}
+.secondary{border-color:#48594b}
+.platforms{display:flex;align-items:center;gap:10px;color:var(--quiet);font-size:.89rem}
+.platforms b{background:#677d6e;width:4px;height:4px}
+.preview{position:relative;min-height:445px;isolation:isolate;display:flex;align-items:center;justify-content:center}
+.scopes{position:absolute;inset:1% -3% 4% -9%;z-index:-1;background:radial-gradient(ellipse at 57% 44%,#7ead5742,transparent 58%),repeating-radial-gradient(ellipse at 57% 47%,#6c946328 0 1px,transparent 2px 38px);mask-image:radial-gradient(ellipse at center,#000 37%,transparent 74%)}
+.desktop,.phone{background:#17221b;border:1px solid #43564a;box-shadow:0 30px 80px #0009}
+.desktop{width:92%;max-width:440px;border-radius:22px;padding:14px 16px 21px;margin:0 28px 26px 0;transform:rotate(-4deg)}
+.titlebar,.device,.transfer-name{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.titlebar{padding:0 1px 13px;border-bottom:1px solid var(--line)}
+.name,.phone-top{display:flex;align-items:center;gap:6px;font-weight:800;letter-spacing:-.04em}
+.name img,.phone-top img{width:23px;height:23px}
+.caption{font-size:.62rem;letter-spacing:.12em;color:var(--quiet)}
+.device{justify-content:flex-start;margin:20px 0;padding:13px 10px;border-radius:12px;background:#202e23}
+.device small,.transfer small,.phone small{display:block;color:var(--quiet);font-size:.76rem}
+.glyph,.feature-icon{display:grid;place-items:center;border:1px solid #415846;border-radius:10px;width:42px;height:42px;color:var(--bright);background:#283d2c}
+.ready{margin-left:auto;color:var(--bright);font-size:.77rem}
+.transfer{background:#111c14;border:1px solid #334437;border-radius:12px;padding:14px}
+.transfer-name span{color:var(--bright);font-weight:700;font-variant-numeric:tabular-nums}
+.track{background:#293a2b;border-radius:8px;height:7px;margin:13px 0 8px;overflow:hidden}
+.track i{display:block;width:68%;height:100%;background:var(--bright);border-radius:8px}
+.phone{position:absolute;right:0;bottom:25px;padding:23px 12px 13px;width:166px;border:3px solid #415848;border-radius:20px;transform:rotate(9deg);background:#151e18}
+.phone-camera{position:absolute;left:42%;top:6px;width:16%;height:4px;background:#516357;border-radius:12px}
+.phone-top{margin-bottom:10px}
+.file{background:#26372a;border-radius:8px;padding:8px 5px;font-size:.71rem;margin:7px 0;white-space:nowrap}
+.file span{color:var(--bright);padding:0 4px}
+.phone-badge,.preview-label{color:var(--quiet);font-size:.75rem}
+.preview-label{position:absolute;bottom:0;left:0}
+.details{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding-block:9px 72px}
+article{padding:22px;background:var(--panel);border:1px solid var(--line);border-radius:15px}
+article h2{font-size:1.15rem;margin:15px 0 5px}
+article p,.setup p,.download p{color:var(--quiet)}
+.setup{display:grid;grid-template-columns:.9fr 1fr;gap:36px;padding-block:65px 76px;border-top:1px solid #293a2d}
+.setup h2,.download h2{font-size:clamp(2.1rem,4vw,3.55rem);letter-spacing:-.062em;line-height:1.05;margin:12px 0 10px}
+.setup ol{list-style:none;padding:0;margin:0}
+.setup li{padding:12px 0 12px 25px;border-left:1px solid #465d4a;position:relative}
+.setup li::before{position:absolute;left:-4px;top:21px;width:7px;height:7px;border-radius:50%;background:var(--bright);content:""}
+.download{padding-bottom:66px}
+.download-inner{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:34px;border:1px solid #455d46;border-radius:19px;background:linear-gradient(115deg,#263a2a,#16251b)}
+footer{border-top:1px solid #293a2d;color:var(--quiet);font-size:14px;padding-block:18px}
+@media(max-width:850px){.hero{padding-block:62px 45px}.preview{min-height:360px}.phone{width:143px}.shell{padding-inline:24px}.desktop{margin-right:16px}}
+@media(max-width:654px){.hero{grid-template-columns:1fr;gap:23px;padding-top:51px}.preview{min-height:340px}.desktop{width:91%}.details,.setup{grid-template-columns:1fr}.details{gap:10px;padding-bottom:42px}.setup{gap:17px;padding-block:42px}.download-inner{align-items:flex-start;flex-direction:column;padding:24px}.platforms{margin-bottom:8px}footer{flex-wrap:wrap}nav{gap:15px}nav a{font-size:14px}}
+@media(max-width:360px){.shell{padding-inline:16px}h1{font-size:3.02rem}.phone{right:-3px;bottom:23px}.desktop{width:94%}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
