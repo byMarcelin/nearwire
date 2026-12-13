@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart' show Theme, ThemeMode;
+import 'package:material_ui/material_ui.dart' show Divider, Theme, ThemeMode;
 import 'package:nearwire/app_preferences.dart';
 import 'package:nearwire/private_store.dart';
 import 'package:nearwire/transfer_files.dart';
@@ -156,6 +156,29 @@ void main() {
     );
     await tester.pumpWidget(NearwireApp(preview: pc, customChrome: true));
     await tester.pumpAndSettle();
+    final windowBar = find.byType(NearwireWindowBar);
+    expect(find.text('Share'), findsNothing);
+    expect(
+      find.descendant(
+        of: windowBar,
+        matching: find.byTooltip('Nearwire settings'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getSize(find.byType(Divider).first).width,
+      tester.getSize(windowBar).width,
+    );
+    await tester.tap(find.byTooltip('Transfers'));
+    await tester.pumpAndSettle();
+    final drawer = find.byKey(const ValueKey('transfer-drawer'));
+    expect(drawer, findsOneWidget);
+    expect(find.text('No transfers yet.'), findsOneWidget);
+    expect(tester.getTopRight(drawer).dx, tester.getTopRight(windowBar).dx);
+    await tester.tap(find.byTooltip('Close transfer drawer'));
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+
     await tester.tap(find.byTooltip('Nearwire settings'));
     await tester.pumpAndSettle();
 
@@ -250,6 +273,7 @@ void main() {
       }
     });
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('transfer-drawer')), findsOneWidget);
     expect(find.text('An item already has this name'), findsOneWidget);
     await tester.tap(find.text('Rename'));
     await tester.runAsync(() async {

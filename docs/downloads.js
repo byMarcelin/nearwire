@@ -44,11 +44,21 @@ async function showRelease() {
     const assets = new Map(release.assets.map(asset => [asset.name, asset]));
     const releaseUrl = release.html_url || releases;
     const available = [];
+    const isDownload = (asset) => asset?.state === "uploaded" &&
+      asset.browser_download_url?.startsWith(`${releases}/download/`);
     for (const card of cards) {
       const link = card.querySelector("a");
-      const asset = assets.get(link.dataset.filename);
-      if (asset?.state === "uploaded" && asset.browser_download_url.startsWith(`${releases}/download/`)) {
+      const portable = card.querySelector("[data-portable]");
+      const setup = assets.get(link.dataset.filename);
+      const zip = portable && assets.get(portable.dataset.portable);
+      const asset = isDownload(setup) ? setup : isDownload(zip) ? zip : null;
+      if (portable) {
+        portable.hidden = !isDownload(setup) || !isDownload(zip);
+        if (!portable.hidden) portable.href = zip.browser_download_url;
+      }
+      if (asset) {
         link.href = asset.browser_download_url;
+        if (asset === zip) link.textContent = "Download portable ZIP";
         const size = (asset.size / 1048576).toFixed(1);
         card.querySelector("p").textContent += ` · ${size} MiB`;
         available.push(card);

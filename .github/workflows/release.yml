@@ -25,13 +25,10 @@ jobs:
         include:
           - platform: Android
             runner: ubuntu-24.04
-            asset: Nearwire-Android.apk
           - platform: Windows
             runner: windows-2022
-            asset: Nearwire-Windows-x64.zip
           - platform: Linux
             runner: ubuntu-22.04
-            asset: Nearwire-Linux-x64.tar.gz
     steps:
       - name: Check out the release commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -116,15 +113,49 @@ jobs:
         run: |
           flutter build windows --release --no-pub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bundle = 'build/windows/x64/runner/Release'
-          $required = 'nearwire.exe', 'flutter_windows.dll', 'data/app.so', 'data/flutter_assets/AssetManifest.bin'
-          foreach ($file in $required) {
-            if (!(Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) {
-              throw "Missing Windows runtime file: $file"
+          .\windows\installer\package.ps1
+
+      - name: Test Windows setup and update
+        if: matrix.platform == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path 'dist/Nearwire-Windows-x64-Setup.exe').Path
+          $install = Join-Path $env:LOCALAPPDATA 'Programs/Nearwire'
+          $app = Join-Path $install 'app/nearwire.exe'
+          $uninstall = Join-Path $install 'Uninstall.exe'
+
+          function Invoke-Installer($file, $expected = 0) {
+            $process = Start-Process -FilePath $file -ArgumentList '/S' -Wait -PassThru
+            if ($process.ExitCode -ne $expected) {
+              throw "${file} returned $($process.ExitCode), expected $expected"
             }
           }
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Compress-Archive -Path "$bundle/*" -DestinationPath dist/Nearwire-Windows-x64.zip
+
+          Invoke-Installer $setup
+          if (!(Test-Path -LiteralPath $app) -or !(Test-Path -LiteralPath $uninstall)) {
+            throw 'Setup did not install the app and uninstaller.'
+          }
+          $expected = (Get-FileHash 'build/windows/x64/runner/Release/nearwire.exe').Hash
+          $obsolete = Join-Path $install 'app/obsolete-test-file'
+          $userFile = Join-Path $install 'user-test-file'
+          Set-Content -LiteralPath $obsolete -Value 'old application file'
+          Set-Content -LiteralPath $userFile -Value 'unrelated file'
+
+          $lock = [Threading.Mutex]::new($false, 'Local\NearwireDesktop')
+          try { Invoke-Installer $setup 2 } finally { $lock.Dispose() }
+          if (!(Test-Path -LiteralPath $obsolete)) { throw 'Setup modified a running installation.' }
+
+          Invoke-Installer $setup
+          if ((Get-FileHash -LiteralPath $app).Hash -ne $expected -or
+              (Test-Path -LiteralPath $obsolete) -or !(Test-Path -LiteralPath $userFile)) {
+            throw 'Upgrade did not replace the app while preserving unrelated files.'
+          }
+
+          Invoke-Installer $uninstall
+          if ((Test-Path -LiteralPath $app) -or !(Test-Path -LiteralPath $userFile)) {
+            throw 'Uninstall did not remove only the installed files.'
+          }
 
       - name: Build and package Linux
         if: matrix.platform == 'Linux'
@@ -141,7 +172,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nearwire-${{ matrix.platform }}
-          path: dist/${{ matrix.asset }}
+          path: dist/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -154,7 +185,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Collect the three builds
+      - name: Collect the release packages
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
@@ -170,7 +201,7 @@ jobs:
           RELEASE_ID: ${{ github.event.release.id }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          assets=(Nearwire-Android.apk Nearwire-Linux-x64.tar.gz Nearwire-Windows-x64.zip)
+          assets=(Nearwire-Android.apk Nearwire-Linux-x64.tar.gz Nearwire-Windows-x64.zip Nearwire-Windows-x64-Setup.exe)
           for asset in "${assets[@]}"; do test -s "$asset"; done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
 

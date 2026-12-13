@@ -24,10 +24,18 @@ class NearwireMark extends StatelessWidget {
 }
 
 class NearwireWindowBar extends StatefulWidget {
-  const NearwireWindowBar({super.key, this.pageTitle, this.onBack});
+  const NearwireWindowBar({
+    super.key,
+    this.pageTitle,
+    this.onBack,
+    this.backLabel = 'Back to sharing',
+    this.actions = const [],
+  });
 
   final String? pageTitle;
   final VoidCallback? onBack;
+  final String backLabel;
+  final List<Widget> actions;
 
   @override
   State<NearwireWindowBar> createState() => _NearwireWindowBarState();
@@ -70,7 +78,7 @@ class _NearwireWindowBarState extends State<NearwireWindowBar>
         children: [
           if (widget.onBack case final back?)
             _Caption(
-              label: 'Back to sharing',
+              label: widget.backLabel,
               icon: Icons.arrow_back_rounded,
               onPressed: back,
             ),
@@ -81,37 +89,59 @@ class _NearwireWindowBarState extends State<NearwireWindowBar>
               onDoubleTap: _toggleMaximize,
               child: Padding(
                 padding: EdgeInsets.only(left: widget.onBack == null ? 14 : 3),
-                child: Row(
-                  children: [
-                    const NearwireMark(size: 23),
-                    const SizedBox(width: 9),
-                    const Text(
-                      'Nearwire',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    if (widget.pageTitle case final title?) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Icon(
-                          Icons.chevron_right_rounded,
-                          size: 15,
-                          color: context.colors.onSurfaceVariant,
-                        ),
-                      ),
-                      Flexible(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ],
+                child: LayoutBuilder(
+                  builder: (context, size) {
+                    final title = widget.pageTitle;
+                    final showBrand = title == null || size.maxWidth >= 220;
+                    return Row(
+                      children: [
+                        const NearwireMark(size: 23),
+                        const SizedBox(width: 9),
+                        if (showBrand)
+                          const Text(
+                            'Nearwire',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        if (title != null) ...[
+                          if (showBrand)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Icon(
+                                Icons.chevron_right_rounded,
+                                size: 15,
+                                color: context.colors.onSurfaceVariant,
+                              ),
+                            ),
+                          Flexible(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
           ),
+          if (widget.actions.isNotEmpty)
+            IconTheme(
+              data: const IconThemeData(size: 19),
+              child: Row(
+                children: [
+                  for (final action in widget.actions)
+                    SizedBox.square(dimension: 36, child: action),
+                ],
+              ),
+            ),
           _Caption(
             label: 'Minimize',
             icon: Icons.remove_rounded,
@@ -156,9 +186,10 @@ class _Caption extends StatelessWidget {
       onPressed: onPressed,
       style: IconButton.styleFrom(
         shape: const RoundedRectangleBorder(),
+        foregroundColor: context.colors.onSurfaceVariant,
         hoverColor: close
-            ? context.colors.errorContainer
-            : context.colors.surfaceContainerHighest,
+            ? context.colors.error.withValues(alpha: .22)
+            : context.colors.onSurface.withValues(alpha: .08),
       ),
       icon: Icon(icon, size: 16),
     ),

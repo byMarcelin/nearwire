@@ -16,15 +16,17 @@ I built Nearwire because moving a video from my phone to my PC should take a few
 | --- | --- |
 | ![Nearwire on Windows with a paired phone](docs/media/nearwire-desktop.png) | ![Nearwire ready to send files or folders to a paired phone](docs/media/nearwire-transfer.png) |
 
-[First-run setup](docs/media/nearwire-setup.png) · [Dark settings](docs/media/nearwire-settings.png) · [Light settings](docs/media/nearwire-light.png)
+[First-run setup](docs/media/nearwire-setup.png) · [Transfer drawer](docs/media/nearwire-drawer.png) · [Dark settings](docs/media/nearwire-settings.png) · [Light settings](docs/media/nearwire-light.png)
 
 ## Get it running
 
-Grab the **APK** for Android, the **ZIP** for Windows, or the **tar.gz** for Linux from the [download page](https://bymarcelin.github.io/nearwire/). Keep the full desktop bundle together after extracting it. On Linux, run `./nearwire` from a desktop with GTK 3 and `xdg-utils`.
+Grab the **APK** for Android, **Setup** for Windows, or the **tar.gz** for Linux from the [download page](https://bymarcelin.github.io/nearwire/). Keep the full desktop bundle together after extracting it. On Linux, run `./nearwire` from a desktop with GTK 3 and `xdg-utils`.
 
 1. Connect both devices to the same router. Ethernet works on your computer too.
 2. On your computer, choose **Show QR**. Open Nearwire on Android, scan the code, and approve pairing.
 3. Choose your files or a folder and send. On desktop, the default destination is **Downloads → Nearwire**.
+
+Windows Setup installs for the current user. To update, quit Nearwire from the system tray if it’s running and run the newer Setup. Your preferences and received files stay in their existing locations. The portable ZIP is also available.
 
 On Windows and Linux, you can drop files onto the send panel. On Android, choose a receive folder during setup or in **Settings → Receive folder** to save incoming files there automatically. If you use the Nearwire inbox, open the transfer and choose **Save to folder** to export it.
 
@@ -51,7 +53,7 @@ flutter test
 
 Build your target on a supported host with `flutter build apk --release`, `flutter build windows --release`, or `flutter build linux --release`. Android needs JDK 21 and the Android SDK. Windows needs Visual Studio’s C++ desktop tools. Linux needs Clang, CMake, Ninja, pkg-config, GTK 3 development headers, and liblzma development headers.
 
-Publishing a GitHub Release runs the three app builds and attaches the downloads and checksums. Pages deploys separately from `docs/`. The release workflow can use an Android release key through the four `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets. Without them, the APK uses the runner’s debug signing key.
+Publishing a GitHub Release runs the three app builds and attaches the downloads and checksums. The Windows build produces both a per-user NSIS installer and a portable ZIP. Pages deploys separately from `docs/`. The release workflow can use an Android release key through the four `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets. Without them, the APK uses the runner’s debug signing key.
 
 ## Contributors
 

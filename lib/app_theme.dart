@@ -9,12 +9,12 @@ extension NearwireColors on BuildContext {
 ThemeData nearwireTheme(Brightness brightness, {required bool preview}) {
   final dark = brightness == Brightness.dark;
   final accent = dark ? const Color(0xffa0c6ba) : const Color(0xff386457);
-  final canvas = dark ? const Color(0xff101718) : const Color(0xffe5ebe8);
-  final surface = dark ? const Color(0xff171c1e) : const Color(0xfff8f9f6);
-  final field = dark ? const Color(0xff202729) : const Color(0xffedf0ed);
+  final canvas = dark ? const Color(0xff111517) : const Color(0xffedf0ee);
+  final surface = dark ? const Color(0xff1a2022) : const Color(0xfffafbf9);
+  final field = dark ? const Color(0xff242c2e) : const Color(0xffedf0ed);
   final ink = dark ? const Color(0xffe8eae5) : const Color(0xff252e2c);
   final muted = dark ? const Color(0xffa2ada9) : const Color(0xff545f59);
-  final line = dark ? const Color(0xff303c3b) : const Color(0xffd2dad4);
+  final line = dark ? const Color(0xff344044) : const Color(0xffd2dad4);
   final selection = dark ? const Color(0xff28413b) : const Color(0xffdcebe3);
   final scheme = ColorScheme.fromSeed(seedColor: accent, brightness: brightness)
       .copyWith(
@@ -34,6 +34,7 @@ ThemeData nearwireTheme(Brightness brightness, {required bool preview}) {
         outlineVariant: line,
       );
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(9));
+  final inputShape = OutlineInputBorder(borderRadius: BorderRadius.circular(9));
   final theme = ThemeData(
     fontFamily: preview ? 'Nearwire Preview' : 'Recursive',
     colorScheme: scheme,
@@ -42,7 +43,16 @@ ThemeData nearwireTheme(Brightness brightness, {required bool preview}) {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: field,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      border: inputShape,
+      enabledBorder: inputShape.copyWith(borderSide: BorderSide(color: line)),
+      focusedBorder: inputShape.copyWith(borderSide: BorderSide(color: accent)),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: muted,
+        highlightColor: ink.withValues(alpha: .12),
+        hoverColor: ink.withValues(alpha: .07),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(

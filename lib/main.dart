@@ -116,8 +116,9 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
 
   Peer? _peer;
   ({String pin, Peer? previous})? _approvedPeer;
-  TransferProgress? _hiddenSend;
-  TransferProgress? _hiddenReceive;
+  TransferProgress? _observedSend;
+  TransferProgress? _observedReceive;
+  bool _showTransfers = false;
 
   FileBatch? _batch;
 
@@ -250,6 +251,7 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     final prompt = wire.approval;
 
     if (prompt != null && !identical(prompt, _notifiedApproval)) {
+      _showTransfers = false;
       final action = prompt.batch == null
           ? 'wants to pair'
           : 'wants to send files';
@@ -263,7 +265,15 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
 
     _notifiedApproval = prompt;
 
+    final sent = wire.sending;
     final received = wire.receiving;
+    if (prompt == null &&
+        ((sent != null && !identical(sent, _observedSend)) ||
+            (received != null && !identical(received, _observedReceive)))) {
+      _showTransfers = true;
+    }
+    _observedSend = sent;
+    _observedReceive = received;
     if (wire.deferDelivery &&
         received != null &&
         received.successful &&
@@ -644,31 +654,77 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     setState(() => _peer = peer);
   }
 
-  void _backToDevices() {
-    setState(() {
-      _peer = null;
-      _hiddenSend = _wire?.sending;
-      _hiddenReceive = _wire?.receiving;
-    });
-  }
+  void _backToDevices() => setState(() => _peer = null);
 
   void _closeSettings() => setState(() => _showSettings = false);
+
+  void _toggleTransfers() => setState(() => _showTransfers = !_showTransfers);
+
+  List<Widget> _headerActions(Wire? wire, Peer? peer) => [
+    if (wire != null && wire.ready) ...[
+      if (peer != null && !_showSettings)
+        IconButton(
+          tooltip: 'Manage device',
+          onPressed: () => _showPeer(wire, peer),
+          icon: Icon(
+            peer.trusted
+                ? Icons.verified_user_outlined
+                : Icons.more_horiz_rounded,
+          ),
+        ),
+      IconButton(
+        tooltip: _showTransfers ? 'Hide transfers' : 'Transfers',
+        isSelected: _showTransfers,
+        onPressed: _toggleTransfers,
+        icon: Badge(
+          isLabelVisible: wire.queued.isNotEmpty,
+          label: Text('${wire.queued.length}'),
+          child: const Icon(Icons.swap_vert_rounded),
+        ),
+      ),
+      if (!_showSettings)
+        IconButton(
+          tooltip: 'Nearwire settings',
+          onPressed: () {
+            _nameField.text = wire.name;
+            setState(() {
+              _showTransfers = false;
+              _showSettings = true;
+            });
+          },
+          icon: const Icon(Icons.settings_outlined),
+        ),
+    ],
+  ];
 
   @override
   Widget build(BuildContext context) {
     final wire = _wire;
     final peer = _peer;
-    final prompt = wire?.approval;
-    final pairing = wire?.pairingWith;
-    final (progress, incoming) = wire == null
-        ? (null, false)
-        : _visibleTransfer(wire);
-
+    final title = _showSettings
+        ? 'Settings'
+        : peer == null
+        ? null
+        : 'Send to ${peer.device.name}';
+    final back = _showSettings
+        ? _closeSettings
+        : peer == null
+        ? null
+        : _backToDevices;
+    final backLabel = _showSettings
+        ? 'Back to sharing'
+        : 'Choose another device';
+    final actions = _headerActions(wire, peer);
+    final showHeader = widget.customChrome || !_configuring;
+    final content = _mainContent(wire, peer);
     return PopScope(
-      canPop: !_showSettings && peer == null && _invite == null,
+      canPop:
+          !_showTransfers && !_showSettings && peer == null && _invite == null,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_showSettings) {
+        if (_showTransfers) {
+          _toggleTransfers();
+        } else if (_showSettings) {
           _closeSettings();
         } else if (_invite != null) {
           unawaited(_toggleQr());
@@ -682,205 +738,96 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
             children: [
               if (widget.customChrome)
                 NearwireWindowBar(
-                  pageTitle: _showSettings ? 'Settings' : null,
-                  onBack: _showSettings ? _closeSettings : null,
-                ),
-              Expanded(
-                child: _configuring
-                    ? _focus(_onboarding())
-                    : Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 996),
-                          child: Column(
-                            children: [
-                              if (!widget.customChrome || !_showSettings)
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    18,
-                                    9,
-                                    12,
-                                    8,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      if (_showSettings)
-                                        IconButton(
-                                          tooltip: 'Back to sharing',
-                                          onPressed: _closeSettings,
-                                          icon: const Icon(
-                                            Icons.arrow_back_rounded,
-                                          ),
-                                        )
-                                      else if (peer != null)
-                                        IconButton(
-                                          tooltip: 'Choose another device',
-                                          onPressed: _backToDevices,
-                                          icon: const Icon(
-                                            Icons.arrow_back_rounded,
-                                          ),
-                                        )
-                                      else ...[
-                                        if (!widget.customChrome)
-                                          const NearwireMark(),
-                                        const SizedBox(width: 9),
-                                      ],
-                                      Expanded(
-                                        child: Text(
-                                          _showSettings
-                                              ? 'Settings'
-                                              : peer != null
-                                              ? 'Send to ${peer.device.name}'
-                                              : widget.customChrome
-                                              ? 'Share'
-                                              : 'Nearwire',
-                                          style: const TextStyle(
-                                            fontSize: 19,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      if (wire != null &&
-                                          wire.ready &&
-                                          !_showSettings) ...[
-                                        if (peer != null)
-                                          IconButton(
-                                            tooltip: 'Manage device',
-                                            onPressed: () =>
-                                                _showPeer(wire, peer),
-                                            icon: Icon(
-                                              peer.trusted
-                                                  ? Icons.verified_user_outlined
-                                                  : Icons.more_horiz_rounded,
-                                            ),
-                                          ),
-                                        IconButton(
-                                          tooltip: 'Transfers',
-                                          onPressed: () => _activity(wire),
-                                          icon: Badge(
-                                            isLabelVisible:
-                                                wire.queued.isNotEmpty,
-                                            label: Text(
-                                              '${wire.queued.length}',
-                                            ),
-                                            child: const Icon(
-                                              Icons.swap_vert_rounded,
-                                            ),
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Nearwire settings',
-                                          onPressed: () {
-                                            _nameField.text = wire.name;
-                                            setState(
-                                              () => _showSettings = true,
-                                            );
-                                          },
-                                          icon: const Icon(
-                                            Icons.settings_outlined,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              const Divider(height: 1),
-                              Expanded(
-                                child: _startupError != null
-                                    ? _focus(
-                                        Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              _startupError!,
-                                              textAlign: TextAlign.center,
-                                            ),
-                                            const SizedBox(height: 14),
-                                            FilledButton(
-                                              onPressed: _start,
-                                              child: const Text('Try again'),
-                                            ),
-                                          ],
-                                        ),
-                                      )
-                                    : wire == null || !wire.ready
-                                    ? const Center(
-                                        child: CircularProgressIndicator(),
-                                      )
-                                    : prompt != null
-                                    ? _focus(_approval(prompt))
-                                    : pairing != null
-                                    ? _focus(
-                                        _pairing(pairing, wire.outgoingCode),
-                                      )
-                                    : _showSettings
-                                    ? _settings(wire)
-                                    : progress != null
-                                    ? _focus(
-                                        Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            _transfer(progress, incoming),
-                                            const SizedBox(height: 12),
-                                            if (progress.done || peer != null)
-                                              TextButton(
-                                                onPressed: () => setState(() {
-                                                  if (incoming) {
-                                                    _hiddenReceive = progress;
-                                                  } else {
-                                                    _hiddenSend = progress;
-                                                  }
-                                                }),
-                                                child: Text(
-                                                  progress.done
-                                                      ? 'Done'
-                                                      : 'Choose more files',
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      )
-                                    : peer == null
-                                    ? _focus(_devices(wire))
-                                    : _sendSurface(wire, peer),
-                              ),
-                              if (wire != null && wire.ready && !_showSettings)
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    20,
-                                    0,
-                                    20,
-                                    12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          'BY MARCLINE',
-                                          style: TextStyle(
-                                            color: _muted,
-                                            letterSpacing: 1.6,
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                      TextButton.icon(
-                                        onPressed: () => _receivedHistory(wire),
-                                        icon: const Icon(
-                                          Icons.inbox_outlined,
-                                          size: 17,
-                                        ),
-                                        label: const Text('Received'),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
+                  pageTitle: title,
+                  onBack: back,
+                  backLabel: backLabel,
+                  actions: actions,
+                )
+              else if (showHeader)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    children: [
+                      if (back != null)
+                        IconButton(
+                          tooltip: backLabel,
+                          onPressed: back,
+                          icon: const Icon(Icons.arrow_back_rounded),
+                        )
+                      else ...[
+                        const SizedBox(width: 8),
+                        const NearwireMark(),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Text(
+                          title ?? 'Nearwire',
+                          style: Theme.of(context).textTheme.titleLarge,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      ...actions,
+                    ],
+                  ),
+                ),
+              if (showHeader) const Divider(height: 1, thickness: 1),
+              Expanded(
+                child: wire != null && _showTransfers
+                    ? LayoutBuilder(
+                        builder: (context, size) {
+                          final drawer = SizedBox(
+                            width: min(360.0, max(0.0, size.maxWidth - 36)),
+                            child: ClipRect(
+                              child: TweenAnimationBuilder<double>(
+                                tween: Tween(begin: 1, end: 0),
+                                duration:
+                                    MediaQuery.disableAnimationsOf(context)
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 180),
+                                curve: Curves.easeOutCubic,
+                                child: _transferDrawer(wire),
+                                builder: (context, offset, child) =>
+                                    FractionalTranslation(
+                                      translation: Offset(offset, 0),
+                                      child: child,
+                                    ),
+                              ),
+                            ),
+                          );
+                          if (size.maxWidth >= 800) {
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: content),
+                                drawer,
+                              ],
+                            );
+                          }
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              content,
+                              GestureDetector(
+                                onTap: _toggleTransfers,
+                                child: ColoredBox(
+                                  color: context.colors.scrim.withValues(
+                                    alpha: .28,
+                                  ),
+                                ),
+                              ),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: drawer,
+                              ),
+                            ],
+                          );
+                        },
+                      )
+                    : content,
               ),
             ],
           ),
@@ -889,16 +836,70 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     );
   }
 
-  (TransferProgress?, bool) _visibleTransfer(Wire wire) {
-    final receive = wire.receiving;
-    final send = wire.sending;
-    if (receive != null &&
-        !identical(receive, _hiddenReceive) &&
-        (!receive.done || send == null || send.done)) {
-      return (receive, true);
-    }
-    if (send != null && !identical(send, _hiddenSend)) return (send, false);
-    return (null, false);
+  Widget _mainContent(Wire? wire, Peer? peer) {
+    if (_configuring) return _focus(_onboarding());
+    final prompt = wire?.approval;
+    final pairing = wire?.pairingWith;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 996),
+        child: Column(
+          children: [
+            Expanded(
+              child: _startupError != null
+                  ? _focus(
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_startupError!, textAlign: TextAlign.center),
+                          const SizedBox(height: 14),
+                          FilledButton(
+                            onPressed: _start,
+                            child: const Text('Try again'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : wire == null || !wire.ready
+                  ? const Center(child: CircularProgressIndicator())
+                  : prompt != null
+                  ? _focus(_approval(prompt))
+                  : pairing != null
+                  ? _focus(_pairing(pairing, wire.outgoingCode))
+                  : _showSettings
+                  ? _settings(wire)
+                  : peer == null
+                  ? _focus(_devices(wire))
+                  : _sendSurface(wire, peer),
+            ),
+            if (wire != null && wire.ready && !_showSettings)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'BY MARCLINE',
+                        style: TextStyle(
+                          color: _muted,
+                          letterSpacing: 1.6,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _receivedHistory(wire),
+                      icon: const Icon(Icons.inbox_outlined, size: 17),
+                      label: const Text('Received'),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _focus(Widget child) => LayoutBuilder(
@@ -1160,40 +1161,57 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _activity(Wire wire) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Transfers'),
-      content: SizedBox(
-        width: 460,
-        child: ListenableBuilder(
-          listenable: wire,
-          builder: (context, _) => SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (wire.receiving case final transfer?)
-                  _transfer(transfer, true),
-                if (wire.sending case final transfer?)
-                  _transfer(transfer, false),
-                if (wire.queued.isNotEmpty) _queuePanel(wire),
-                if (wire.receiving == null &&
-                    wire.sending == null &&
-                    wire.queued.isEmpty)
-                  Text(
-                    'Your current transfers will appear here.',
-                    style: _secondary,
-                  ),
-              ],
-            ),
+  Widget _transferDrawer(Wire wire) => DecoratedBox(
+    key: const ValueKey('transfer-drawer'),
+    decoration: BoxDecoration(
+      color: context.colors.surface,
+      border: Border(left: BorderSide(color: _line)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Transfers',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Close transfer drawer',
+                onPressed: _toggleTransfers,
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
           ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Done'),
+        const Divider(height: 1, thickness: 1),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(12),
+            children: [
+              if (wire.receiving case final transfer?)
+                _transfer(transfer, true),
+              if (wire.sending case final transfer?) ...[
+                if (wire.receiving != null) const SizedBox(height: 10),
+                _transfer(transfer, false),
+              ],
+              if (wire.queued.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                _queuePanel(wire),
+              ],
+              if (wire.receiving == null &&
+                  wire.sending == null &&
+                  wire.queued.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Text('No transfers yet.', style: _secondary),
+                ),
+            ],
+          ),
         ),
       ],
     ),
@@ -1719,7 +1737,27 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
                   identity,
                 ],
                 const SizedBox(height: 18),
-                Text('Made with love by Marcline', style: _secondary),
+                Wrap(
+                  spacing: 16,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('Made with love by Marcline', style: _secondary),
+                    if (Platform.isWindows)
+                      TextButton.icon(
+                        onPressed: () => _run(() async {
+                          await Process.start('rundll32.exe', [
+                            'url.dll,FileProtocolHandler',
+                            'https://github.com/byMarcelin/nearwire/releases/latest',
+                          ], mode: ProcessStartMode.detached);
+                        }),
+                        icon: const Icon(
+                          Icons.system_update_alt_rounded,
+                          size: 17,
+                        ),
+                        label: const Text('Check for updates'),
+                      ),
+                  ],
+                ),
               ],
             );
           },
